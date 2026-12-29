@@ -1,0 +1,17 @@
+[package]
+name = "strumline"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+ctrlc = "3.5.4"
+realfft = "3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+skia-safe = "0.159.0"
+
+# Song analysis is far too slow unoptimised.
+[profile.dev]
+opt-level = 2

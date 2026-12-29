@@ -1,0 +1,137 @@
+//! Pictures and sound in, a finished MP4 out.
+use crate::audio::{file_url, start};
+use crate::draw::{Scene, WIDTH};
+use anyhow::{Context, Result, bail};
+use skia_safe::{AlphaType, ColorType, ImageInfo, surfaces};
+use std::fs::File;
+use std::io::{Error, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::mpsc::sync_channel;
+
+#[derive(Clone, Copy)]
+pub struct Size {
+    pub width: i32,
+    pub height: i32,
+    pub fps: u32,
+}
+
+pub const FULL: Size = Size { width: 1080, height: 1920, fps: 60 };
+pub const DRAFT: Size = Size { width: 540, height: 960, fps: 30 };
+/// Samples a second in the sound of a video, which has two channels.
+pub const SOUND_RATE: u32 = 48_000;
+
+/// One picture, as rows of blue, green, red and an unused byte.
+pub fn picture(scene: &dyn Scene, t: f64, size: Size) -> Vec<u8> {
+    let row = size.width as usize * 4;
+    let mut pixels = vec![0; row * size.height as usize];
+    let info = ImageInfo::new((size.width, size.height), ColorType::BGRA8888, AlphaType::Premul, None);
+    let mut surface = surfaces::wrap_pixels(&info, &mut pixels, row, None).expect("the buffer has the right size");
+    let scale = size.width as f32 / WIDTH as f32;
+    surface.canvas().scale((scale, scale));
+    scene.draw(surface.canvas(), t);
+    drop(surface);
+    pixels
+}
+
+static STOPPED: AtomicBool = AtomicBool::new(false);
+
+/// Files that must not stay behind, whatever happens.
+struct Leftovers<'a>(&'a [PathBuf]);
+
+impl Drop for Leftovers<'_> {
+    fn drop(&mut self) {
+        for file in self.0 {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+}
+
+/// Draws every frame and saves it with `sound`. `progress` hears how many frames are done, out of how many.
+pub fn save(scene: &dyn Scene, sound: &[f32], end: f64, size: Size, out: &Path, progress: impl Fn(usize, usize)) -> Result<()> {
+    let said = || format!("Could not write {}", out.display());
+    let [pictures, samples] = ["part.mp4", "part.f32"].map(|e| out.with_extension(e));
+    // The sound file is also the lock: two runs writing the same video would ruin it.
+    let mut lock = File::options().write(true).create(true).truncate(false).open(&samples).with_context(said)?;
+    if lock.try_lock().is_err() {
+        bail!("{} is already being made", out.display());
+    }
+    // Ctrl-C ends the save instead of the program, so that nothing half-finished is left.
+    let _ = ctrlc::set_handler(|| STOPPED.store(true, Relaxed));
+    let files = [pictures, samples];
+    let _leftovers = Leftovers(&files);
+    lock.set_len(0).with_context(said)?;
+    let sound = &sound[..sound.len().min((end * SOUND_RATE as f64).round() as usize * 2)];
+    lock.write_all(&sound.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>()).with_context(said)?;
+    write(scene, end, size, &files[0], &files[1], progress).with_context(said)?;
+    std::fs::rename(&files[0], out).with_context(said)
+}
+
+fn write(scene: &dyn Scene, end: f64, size: Size, out: &Path, samples: &Path, progress: impl Fn(usize, usize)) -> Result<()> {
+    let mut child = start(
+        Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr0"])
+            .args(["-s", &format!("{}x{}", size.width, size.height), "-r", &size.fps.to_string(), "-i", "-"])
+            .args(["-f", "f32le", "-ar", &SOUND_RATE.to_string(), "-ac", "2", "-i"])
+            .arg(file_url(samples))
+            .args(["-map", "0:v", "-map", "1:a", "-vf", "scale=in_range=pc:out_range=tv:out_color_matrix=bt709,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709"])
+            // Extra bits for the dark parts keep the soft glows free of bands.
+            .args(["-c:v", "libx264", "-crf", "15", "-preset", "medium", "-aq-mode", "3"])
+            .args(["-g", &(size.fps / 2).to_string(), "-flags", "+cgop"])
+            .args(["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"])
+            .args(["-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", "-f", "mp4"])
+            .arg(file_url(out))
+            .stdin(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )?;
+    let mut pipe = child.stdin.take().expect("stdin was piped");
+    let mut errors = child.stderr.take().expect("stderr was piped");
+    let frames = (end * size.fps as f64).ceil() as usize;
+    let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(2).clamp(1, 8);
+    // Each worker draws every nth frame, and waits when it is two ahead, so frames arrive in order.
+    let (sent, why) = std::thread::scope(|scope| {
+        let listener = scope.spawn(move || {
+            let mut why = vec![];
+            let _ = errors.read_to_end(&mut why);
+            String::from_utf8_lossy(&why).trim().to_owned()
+        });
+        let (lanes, artists): (Vec<_>, Vec<_>) = (0..workers)
+            .map(|w| {
+                let (give, take) = sync_channel(2);
+                let artist = scope.spawn(move || {
+                    for i in (w..frames).step_by(workers) {
+                        if give.send(picture(scene, i as f64 / size.fps as f64, size)).is_err() {
+                            return; // ffmpeg stopped
+                        }
+                    }
+                });
+                (take, artist)
+            })
+            .unzip();
+        let mut send = || {
+            for i in 0..frames {
+                if STOPPED.load(Relaxed) {
+                    return Err(Error::other("stopped"));
+                }
+                let frame = lanes[i % workers].recv().map_err(|_| Error::other("a picture could not be drawn"))?;
+                pipe.write_all(&frame)?;
+                progress(i + 1, frames);
+            }
+            Ok(())
+        };
+        let sent = send();
+        drop(pipe);
+        drop(lanes);
+        for artist in artists {
+            let _ = artist.join(); // a failed one has already ended the sending
+        }
+        (sent, listener.join().unwrap_or_default())
+    });
+    let done = child.wait()?;
+    match sent {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => bail!(e),
+        _ if !done.success() => bail!("ffmpeg stopped: {}", if why.is_empty() { done.to_string() } else { why }),
+        sent => Ok(sent?),
+    }
+}

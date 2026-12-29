@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Four ways to get lost</title>
+<meta name="claude:search" content="Four full-screen abstract music visuals made for staring: falling through silk, a living web of light, woven tunnels and spirals, and a soft endless cave. Play the ambient track or your own song, and set how strongly the music moves the picture and how fast it drifts. Trippy, hypnotic, WebGL.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:dark;--a:#e9a58c;--ink:#f4f0ee;--dim:#c3bbbf}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:#030306;color:var(--ink);font:16px/1.5 "Schibsted Grotesk",system-ui,sans-serif;overflow:hidden}
+::selection{background:var(--a);color:#050507}
+#stage{position:fixed;inset:0;background:#000}
+#gl{position:absolute;inset:0;width:100%;height:100%;display:block}
+#msg{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center;color:var(--dim)}#msg:empty{display:none}
+#ui{position:absolute;inset:auto 0 0;padding:90px 22px 16px;display:grid;gap:10px;background:linear-gradient(#0000,#030306d9 45%);transition:opacity .9s cubic-bezier(.16,1,.3,1)}
+.idle #ui{opacity:0}.idle #ui:focus-within{opacity:1}.idle{cursor:none}
+nav{display:flex;gap:0 22px;flex-wrap:wrap}
+button,label.file{font:inherit;color:var(--dim);background:none;border:0;padding:0;min-height:44px;cursor:pointer;display:inline-flex;align-items:center}
+button:hover,label.file:hover{color:var(--ink)}
+nav button[aria-pressed=true]{color:var(--ink);font-weight:700;text-decoration:underline;text-decoration-color:var(--a);text-decoration-thickness:2px;text-underline-offset:7px}
+:focus-visible,label.file:focus-within{outline:2px solid var(--a);outline-offset:4px;border-radius:3px}
+.row{display:flex;gap:6px 22px;align-items:center;flex-wrap:wrap}
+#play{background:var(--a);color:#0a0808;font-weight:700;padding:0 18px;border-radius:22px;flex:none}#play:hover{color:#000;filter:brightness(1.08)}
+#tl{flex:1 1 180px;height:36px;cursor:pointer;touch-action:none;display:block}
+#cap{margin:0;max-width:68ch;color:var(--dim);flex:1 1 300px}
+.k{display:flex;align-items:center;gap:10px;color:var(--dim);min-height:44px}.k input{width:130px;accent-color:var(--a)}
+input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
+@media(max-width:600px){#cap{font-size:14px}.k input{width:96px}#ui{padding-inline:16px}}
+</style></head><body>
+<main id="stage"><canvas id="gl" aria-label="Abstract moving picture driven by the music"></canvas><div id="msg" role="status">Listening to the track from start to finish…</div>
+<section id="ui"><nav id="nav" aria-label="Studies"></nav>
+<div class="row"><button id="play">Play with sound</button><canvas id="tl" role="slider" tabindex="0" aria-label="Song position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></canvas></div>
+<div class="row"><p id="cap"></p><label class="k" for="amt">Music’s pull <input id="amt" type="range" min="0" max="2" step=".05" value="1"></label><label class="k" for="pace">Pace <input id="pace" type="range" min=".2" max="2.4" step=".05" value="1"></label><label class="file"><input type="file" id="file" accept="audio/*">Use your own song</label><button id="full">Full screen</button></div></section></main>
+<script>
+{
+const $=i=>document.getElementById(i), cv=$('gl'), msg=$('msg');
+const gl=cv.getContext('webgl2',{antialias:false,alpha:false,powerPreference:'high-performance'});
+const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let cur=0;
+/* ---------- shaders ---------- */
+const HEAD=`#version 300 es
+precision highp float;precision highp sampler2D;
+uniform vec2 R;uniform float T,P,D,B,K,Q,M,H,L,E,A,X,Y,G;uniform sampler2D S,N;
+// A = how far we have drifted, B/M/H = low, middle, high sound (already softened), E = slow energy, G = music's pull
+#define rot(a) mat2(cos(a),-sin(a),sin(a),cos(a))
+float h21(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+// smooth noise with exact interpolation: the texel holds its four corner values
+float ns(vec2 p){vec2 i=floor(p),f=p-i;f=f*f*f*(f*(f*6.-15.)+10.);vec4 c=texelFetch(N,ivec2(mod(i,256.)),0);return mix(mix(c.x,c.y,f.x),mix(c.z,c.w,f.x),f.y);}
+vec2 sp(float t,float b){return textureLod(S,vec2(clamp(t,.05,D)/D,b),0.).rg*G;}
+vec3 pal(float t,vec3 a,vec3 b,vec3 c,vec3 d){return a+b*cos(6.28318*(c*t+d));}
+`;
+const F=HEAD+'out vec4 o;\n';
+const SILK=F+`
+// endless fall: layers of folds are born at the centre, grow past us and dissolve, with no start or end
+float fold(vec2 p,float z,float sd){
+  float s=0.,w=1e-4,lr=log2(length(p)*1.9+.05);
+  for(float i=0.;i<6.;i++){
+    float f=fract(z+i/6.),id=floor(z+i/6.)+i*7.+sd,x=6.*(1.-f)-1.75,sc=exp2(x),k=sin(3.14159*f);k*=k*exp(-(x+lr)*(x+lr)*.42);
+    vec2 q=p*rot(id*2.4+z*.35)*sc+vec2(id*17.3,id*9.1);
+    s+=k*(ns(q)*.86+ns(q*2.03+5.)*.14);w+=k;
+  }
+  return s/w;
+}
+float H0(vec2 p,float z,out float mm){
+  float r=length(p);
+  p*=rot(.55*sin(z*.7)+.35*log(r+.12));
+  vec2 w=vec2(fold(p,z,1.),fold(p,z,51.))-.5;
+  float br=.70+.30*E+.30*B;
+  vec2 q=p+w*br*(.04+r*1.45);
+  vec2 w2=vec2(fold(q,z+.11,101.),fold(q,z+.11,151.))-.5;mm=w2.x+w.y;
+  float f=fold(q+w2*(.02+r*.75),z+.2,201.);
+  return f;
+}
+void main(){
+  vec2 u=(gl_FragCoord.xy*2.-R)/R.y;float r=length(u),z=A*.058+3.;
+  u+=.05*vec2(sin(T*.11),cos(T*.087));
+  float m,m1,e=.0015+.0055*r;
+  float h=H0(u,z,m),hx=H0(u+vec2(e,0.),z,m1),hy=H0(u+vec2(0.,e),z,m1);
+  vec2 g=vec2(hx-h,hy-h)/e*(.03+.62*r)*1.05;
+  vec3 n=normalize(vec3(-g*2.4,1.));
+  // sound is born in the middle and passes outward through the cloth
+  float past=T-r*2.4;float lo=sp(past,.10).g,mi=sp(past,.42).g,hi=sp(past,.72).r;
+  vec3 l=normalize(vec3(.5*sin(T*.07),.65,.62));
+  float dif=clamp(dot(n,l)*.5+.5,0.,1.),sheen=pow(1.-n.z,1.35),spec=pow(max(dot(reflect(vec3(0.,0.,-1.),n),l),0.),14.);
+  float t=h*1.5+m*.75+T*.006+P*.35;
+  vec3 deep=pal(t,vec3(.17,.09,.19),vec3(.16,.08,.13),vec3(1.,.9,.7),vec3(.02,.20,.42));
+  vec3 lit=pal(t+.18*sheen+.12*mi,vec3(.80,.36,.38),vec3(.22,.24,.30),vec3(1.,1.,.9),vec3(.02,.10,.38));
+  vec3 c=deep*dif*dif*.42+lit*sheen*(.22+.62*lo+.22*E)*dif*dif*1.25;
+  float gr=length(vec2(hx-h,hy-h))/e*2./R.y;
+  float q1=h*150.+m*34.,aa=smoothstep(1.5,.35,gr*150.),st=pow(.5+.5*cos(q1),5.),st2=pow(.5+.5*cos(h*46.+m*20.),9.);
+  float lum=smoothstep(.18,.75,h+.25*sheen);
+  c*=.75+.75*st*aa;
+  c+=lit*st*aa*lum*(.05+.42*mi+.16*lo)*(.25+dif);
+  c+=mix(lit,vec3(1.,.82,.62),.45)*st2*smoothstep(1.4,.3,gr*46.)*lum*(.05+.45*lo+.25*hi);
+  c+=vec3(1.,.80,.66)*spec*(.03+.22*mi)*sheen*2.;
+  c*=.05+1.15*smoothstep(.22,.80,h+.20*sheen);
+  c+=vec3(1.,.70,.55)*pow(sheen,3.)*hi*.35;
+  c+=vec3(1.,.55,.42)*exp(-r*r*34.)*(.01+.07*B+.03*E);
+  c*=1.-.55*smoothstep(.8,2.1,r);
+  o=vec4(max(c,0.)*1.2,1.);
+}`;
+const LAT=F+`
+// the four families of shapes the visual cortex draws by itself, mapped from its own log-polar coordinates to the eye
+vec3 weave(vec2 w,float m,vec3 k,float ph,float sh){ // ring, left spiral, right spiral, as soft ribbons
+  float K=m*1.1547;
+  vec3 a=.5+.5*cos(vec3(K*w.x-ph,m*w.y+K*.5*w.x-ph*.5,m*w.y-K*.5*w.x+ph*.5));
+  return pow(max(a,1e-4),vec3(sh))*k;
+}
+void main(){
+  vec2 u=(gl_FragCoord.xy*2.-R)/R.y;
+  u+=.06*vec2(sin(T*.07),cos(T*.055));
+  vec2 dr=vec2(ns(u*1.1+T*.04),ns(u*1.1+30.-T*.035))-.5;float r=length(u);
+  u+=dr*(.03+.46*r)*(.7+.5*B+.3*E);r=length(u);
+  vec2 w=vec2(log(r+.012),atan(u.y,u.x));
+  float s=T*.043,ph=A*1.05;
+  // slow drift between tunnel, spiral and lattice; louder music brings all three together
+  vec3 k=vec3(.52+.48*sin(s+.9),.55+.45*sin(s*1.31+2.1),.55+.45*sin(s*1.17+4.4));
+  k=mix(k,vec3(1.),smoothstep(.45,1.,E)*.6*min(G,1.));
+  float past=T-(w.x+4.4)*.95,lo=sp(past,.10).g,mi=sp(past,.40).g,hi=sp(past,.70).r;
+  float br=.10*sin(w.x*1.3-A*.21);
+  vec3 a=weave(w+vec2(0.,br),7.,k,ph,2.6),b=weave(w+vec2(br*.5,br),14.,k.yzx,ph*2.,5.),c1=weave(w-vec2(br,0.),35.,k.zxy,ph*5.,3.);
+  float t=w.x*.13-T*.009+P*.4;
+  vec3 A1=pal(t,vec3(.10,.30,.52),vec3(.12,.18,.22),vec3(1.),vec3(.55,.30,.12));
+  vec3 A2=pal(t+.25,vec3(.52,.16,.50),vec3(.26,.12,.22),vec3(1.),vec3(.05,.35,.60));
+  vec3 A3=pal(t+.5,vec3(.85,.46,.26),vec3(.15,.18,.16),vec3(1.),vec3(.0,.12,.3));
+  float n=ns(vec2(w.x*2.2-ph*.18,3.)+dr*3.),fog=.35+.9*n;
+  vec3 c=vec3(.003,.004,.012);
+  c+=(A1*a.x+A2*a.y+A3*a.z*.8)*(.04+.30*lo+.07*E)*fog*.8;
+  // where ribbons cross, light gathers
+  float x1=a.x*a.y+a.y*a.z+a.z*a.x,x2=b.x*b.y+b.y*b.z+b.z*b.x;
+  c+=mix(A3,vec3(1.,.86,.70),.5)*x1*x1*(.02+.13*lo);
+  c+=(A1*b.y+A3*b.z+A2*b.x)*(.03+.42*mi)*fog;
+  c+=vec3(1.,.90,.80)*x2*(.02+.34*mi)*smoothstep(.02,.4,r);
+  c+=mix(A1,A3,n)*(c1.x+c1.y+c1.z)*.33*(.01+.20*hi)*smoothstep(.10,.8,r);
+  c*=smoothstep(.0,.30,r+.03)*(1.-.45*smoothstep(.7,2.1,r));
+  c+=vec3(1.,.66,.50)*exp(-r*r*40.)*(.02+.13*B);
+  c*=.36;o=vec4(c+c*c*.5,1.);
+}`;
+const CAVE=F+`
+float gy(vec3 p){return dot(sin(p),cos(p.yzx));}
+vec3 path(float z){return vec3(sin(z*.21)*1.1+1.57,cos(z*.17)*1.0+.6,z);}
+vec4 mp(vec3 p){ // light, distance
+  vec3 q=p+.32*sin(p.yzx*.63+vec3(0.,T*.10,T*.07));
+  float a=gy(q),b=gy(q*2.7+vec3(T*.05,0.,0.)),c=gy(q*6.6+4.);
+  float th=.30+.09*sin(p.z*.4-T*.3)+.10*B;
+  float d=abs(a+.13*b)-th*.42;
+  vec2 tb=p.xy-path(p.z).xy;d=max(d,.82+.12*sin(p.z*.7)-length(tb));
+  return vec4(a,b,c,d*.52);
+}
+void main(){
+  vec2 u=(gl_FragCoord.xy*2.-R)/R.y;float j=h21(gl_FragCoord.xy+fract(T)*51.),z=A*.62;
+  vec3 ro=path(z),ta=path(z+1.6);
+  vec3 f=normalize(ta-ro),rt=normalize(cross(vec3(sin(T*.05)*.4,1.,0.),f)),up=cross(f,rt);
+  vec3 rd=normalize(rt*u.x+up*u.y+f*(1.05-.10*E));
+  float t=.12+j*.05,tr=1.;vec3 c=vec3(0);
+  for(int i=0;i<84;i++){
+    vec3 p=ro+rd*t;vec4 m=mp(p);
+    float away=length(p-ro);
+    float d=m.w;
+    float past=T-away*.62;
+    float lo=sp(past,.10).g,mi=sp(past,.32+.22*(.5+.5*sin(m.y*2.))).g;
+    float skin=exp(-max(d,0.)*22.);
+    float k=away*.060+m.x*.20+m.y*.10-T*.008+P*.3;
+    vec3 e=mix(mix(vec3(.10,.38,.62),vec3(.42,.22,.72),.5+.5*sin(k*6.+T*.05)),vec3(1.,.60,.36),smoothstep(1.2,7.5,away));
+    vec3 vein=vec3(.95,.78,.58)*pow(max(0.,1.-abs(m.y)*1.15),7.);
+    float s=clamp(abs(d)*.8,.022,.22);
+    c+=tr*(e*e*skin*(.16+1.7*lo*lo+.16*E)+mix(e,vein,.4)*skin*(.03+.8*mi*mi)*pow(max(0.,1.-abs(m.y)*1.15),4.))*s*exp(-away*.07)*1.05;
+    if(d<0.)tr*=exp(d*16.*s*9.-s*2.6);
+    t+=s;if(tr<.02||t>13.)break;
+  }
+  c+=tr*vec3(1.,.62,.40)*(.07+.13*E+.12*B);
+  c+=vec3(.6,.7,1.)*exp(-dot(u,u)*3.2)*(.004+.012*E);
+  o=vec4(c*1.25,1.);
+}`;
+/* living web: about a million walkers that follow the trails they leave */
+const AN=1024,FW=1280,FH=720;
+const A0=`#version 300 es
+precision highp float;out vec4 o;float h(vec2 p,float s){vec3 q=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973)+s);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+void main(){vec2 c=gl_FragCoord.xy;float r=sqrt(h(c,.1))*.75,a=h(c,.37)*6.28318;o=vec4(fract(vec2(.5)+r*vec2(cos(a)*.5625,sin(a))),h(c,.71)*6.28318,h(c,.9));}`;
+const AS=HEAD+`
+uniform sampler2D U,V;uniform float J,W;out vec4 o;
+const vec2 FS=vec2(1280.,720.);
+float tr(vec2 p){float v=textureLod(V,fract(p),0.).r;return v/(1.+v*v*.10);}
+void main(){
+  vec4 s=texelFetch(U,ivec2(gl_FragCoord.xy),0);vec2 p=s.xy;float a=s.z;
+  float rn=h21(gl_FragCoord.xy+J*113.7),rn2=h21(gl_FragCoord.yx+J*71.3);
+  vec2 q=(p-.5)*FS/FS.y;float r=length(q);
+  // cells are small in the middle and grow outward, the way the eye itself maps the world
+  float n=ns(q*3.+T*.02+s.w*.0),sc=.42+1.55*r+.35*(n-.5);
+  float wv=.5+.5*sin(T*.050+n*2.);
+  float SD=mix(6.,19.,wv)*sc*(1.+.45*E),SA=mix(.24,.62,.5+.5*sin(T*.037+1.+n*2.4)),RA=mix(.12,.34,.5+.5*sin(T*.029+3.))+.10*H;
+  vec2 px=1./FS;
+  float f=tr(p+vec2(cos(a),sin(a))*SD*px),l=tr(p+vec2(cos(a+SA),sin(a+SA))*SD*px),k=tr(p+vec2(cos(a-SA),sin(a-SA))*SD*px);
+  if(f>=l&&f>=k){}else if(f<l&&f<k)a+=(rn<.5?-1.:1.)*RA;else a+=(l>k?1.:-1.)*RA*(.6+.8*rn2);
+  a+=(rn-.5)*.20;
+  // a slow invisible current bends everything, so it streams instead of settling
+  float cu=(ns(q*1.7+vec2(T*.03,s.w*.6))*2.+ns(q*3.9-T*.025))*6.28318+T*.05;a+=sin(cu-a)*(.035+.03*E);
+  // each low note passes through the web from the middle as a soft push
+  float past=sp(T-r*2.0,.10).g;vec2 out_=q/max(r,.02);
+  float st=(.55+.75*past+.35*E)*mix(1.05,1.35,clamp(r*1.4,0.,1.))*W;
+  vec2 v=vec2(cos(a),sin(a))*st+(vec2(-out_.y,out_.x)*.10*(1.-r)+out_*(past-.35)*.22)*W;
+  p=fract(p+v*px);
+  // a few walkers are always reborn, so the web never freezes
+  // and crowded ones leave, so no knot can form
+  float crowd=0.;for(float i=0.;i<4.;i++){float g=i*1.571+a;crowd+=min(textureLod(V,fract(p+vec2(cos(g),sin(g))*(10.+mod(i,2.)*14.)*px),0.).r,2.);}
+  crowd=(crowd/4.-1.15)*.03;
+  if(rn2>.9982-clamp(crowd,0.,.03)){float b=rn*6.28318,rr=sqrt(h21(gl_FragCoord.xy*1.7+J*9.))*.72;p=fract(vec2(.5)+rr*vec2(cos(b)*.5625,sin(b)));a=h21(gl_FragCoord.xy+J*31.)*6.28318;}
+  o=vec4(p,mod(a,6.28318),s.w);
+}`;
+const DV=`#version 300 es
+precision highp float;uniform highp sampler2D U;out vec4 c;void main(){vec4 s=texelFetch(U,ivec2(gl_VertexID%1024,gl_VertexID/1024),0);gl_Position=vec4(s.xy*2.-1.,0.,1.);gl_PointSize=1.;c=vec4(1.,cos(s.z*2.),sin(s.z*2.),1.)*.055;}`;
+const DF=`#version 300 es
+precision highp float;in vec4 c;out vec4 o;void main(){o=c;}`;
+const DI=`#version 300 es
+precision highp float;uniform sampler2D V;uniform float W;out vec4 o;void main(){vec2 e=1./vec2(1280.,720.),u=gl_FragCoord.xy*e;vec4 s=vec4(0);
+for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)s+=texture(V,u+vec2(x,y)*e)*(x==0?2.:1.)*(y==0?2.:1.);s/=16.;vec4 c=texture(V,u);
+vec3 k=mix(c.rgb,s.rgb,.55)*pow(.905,W);float m=mix(c.a,s.a,.75);m=mix(m,min(c.r,3.),.012*W);o=vec4(min(k,vec3(12.)),m);}`;
+const WEB=F+`uniform sampler2D V;
+vec4 v4(vec2 p){return textureLod(V,p,0.);}
+void main(){
+  vec2 uv=gl_FragCoord.xy/R,q=(uv-.5)*vec2(R.x/R.y,1.),px=1./vec2(1280.,720.);
+  float fit=(R.x/R.y)/(16./9.);vec2 p=(uv-.5);if(fit>1.)p.y/=fit;else p.x*=fit;p=p*(.90-.035*E-.02*B)+.5;
+  float r=length((p-.5)*vec2(1.7778,1.));
+  vec4 s=v4(p);
+  float h=log(1.+s.r*2.4),hx=log(1.+v4(p+vec2(px.x*1.3,0.)).r*2.4)-log(1.+v4(p-vec2(px.x*1.3,0.)).r*2.4),hy=log(1.+v4(p+vec2(0.,px.y*1.3)).r*2.4)-log(1.+v4(p-vec2(0.,px.y*1.3)).r*2.4);
+  vec3 n=normalize(vec3(-hx,-hy,.75));
+  float past=T-r*2.0,lo=sp(past,.10).g,mi=sp(past,.40).g,hi=sp(past,.7).r;
+  vec2 d=s.yz/max(s.r,.02);float an=.5+.5*d.x,bn=.5+.5*d.y;
+  float t=.38*an+.26*bn+r*.50-T*.007+P*.35+.10*n.x;
+  vec3 col=pal(t,vec3(.56,.30,.46),vec3(.46,.24,.40),vec3(1.),vec3(.98,.12,.56));
+  float li=clamp(dot(n,normalize(vec3(-.4,.7,.6))),0.,1.);
+  float body=smoothstep(.10,1.7,h);
+  vec3 c=vec3(.003,.003,.010);
+  c+=col*s.a*s.a*.05*(.4+E*.6);
+  c+=col*body*(.10+.62*li)*(.16+.55*lo+.12*E);
+  c+=vec3(1.,.84,.68)*pow(body,4.)*pow(li,5.)*(.03+.32*mi);
+  c+=vec3(1.,.62,.46)*exp(-r*r*30.)*(.004+.03*B);
+  c*=1.-.62*smoothstep(.30,1.0,r);
+  o=vec4(c*1.3,1.);
+}`;
+const VS=`#version 300 es
+void main(){gl_Position=vec4(vec2((gl_VertexID<<1)&2,gl_VertexID&2)*2.-1.,0.,1.);}`;
+const DOWN=`#version 300 es
+precision highp float;uniform sampler2D S;uniform vec2 R;uniform float Z;out vec4 o;void main(){vec2 u=gl_FragCoord.xy/R,e=1./vec2(textureSize(S,0));vec3 c=vec3(0);
+for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++){vec3 s=min(texture(S,u+vec2(x,y)*e*1.3).rgb,vec3(24.));float w=(x==0?2.:1.)*(y==0?2.:1.);if(Z>.5)w/=1.+max(s.r,max(s.g,s.b))*.4;c+=s*w;}
+o=vec4(c/16.,1.);}`;
+const UP=`#version 300 es
+precision highp float;uniform sampler2D S;uniform vec2 R;out vec4 o;void main(){vec2 u=gl_FragCoord.xy/R,e=1.4/vec2(textureSize(S,0));vec3 c=vec3(0);
+for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)c+=texture(S,u+vec2(x,y)*e).rgb*(x==0?2.:1.)*(y==0?2.:1.);o=vec4(c/16.*.86,1.);}`;
+const COMP=`#version 300 es
+precision highp float;uniform sampler2D S,G;uniform vec2 R;uniform float T,Z,W;out vec4 o;
+float h(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+void main(){vec2 u=gl_FragCoord.xy/R;vec3 k=texture(S,u).rgb+texture(G,u).rgb*Z;k=max(k*W-.0025,0.);
+k=(k*(2.51*k+.03))/(k*(2.43*k+.59)+.14);k=pow(clamp(k,0.,1.),vec3(1./2.2));
+k+=(h(gl_FragCoord.xy+fract(T)*97.)+h(gl_FragCoord.yx+fract(T)*31.)-1.)*.014;o=vec4(k,1.);}`;
+const SC=[
+ {id:'falling',n:'Falling inward',a:'#f0a58d',f:SILK,z:.35,w:1,c:'An endless fall through soft folds. New ones are always forming in the center, so there is no moment to look away. Low notes breathe through the cloth.'},
+ {id:'web',n:'Living web',a:'#f2b06e',sim:true,f:WEB,z:.45,w:1,c:'About a million walkers follow each other’s trails and keep rebuilding a web nobody designed. Your eye keeps almost recognizing something.'},
+ {id:'lattice',n:'Behind closed eyes',a:'#7fd0cf',f:LAT,z:.45,w:1,c:'Tunnels, spirals and lattices are the shapes the visual brain is thought to make by itself. Here they weave through each other, and louder music brings them together.'},
+ {id:'within',n:'Within',a:'#d9a0e6',f:CAVE,z:.4,w:1,c:'A slow drift through one endless soft chamber. Sound starts where you are and lights the walls as it travels away.'}
+];
+/* ---------- GL plumbing ---------- */
+let W=0,Hh=0,scale=.8,targets=null,hdr,noiseTex,specTex,vao,progs={};
+function sh(t,s){const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(x));return x}
+function prog(k,v,f){if(progs[k])return progs[k];const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,v));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,f));gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));
+ const u={},n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);for(let i=0;i<n;i++){const a=gl.getActiveUniform(p,i).name;u[a]=gl.getUniformLocation(p,a)}return progs[k]={p,u}}
+function tex(w,h,int,fmt,type,data,wrap,filt){const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);gl.texImage2D(gl.TEXTURE_2D,0,int,w,h,0,fmt,type,data);
+ for(const[k,v]of[[gl.TEXTURE_WRAP_S,wrap],[gl.TEXTURE_WRAP_T,wrap],[gl.TEXTURE_MIN_FILTER,filt],[gl.TEXTURE_MAG_FILTER,filt]])gl.texParameteri(gl.TEXTURE_2D,k,v);return t}
+function target(w,h){const t=hdr?tex(w,h,gl.RGBA16F,gl.RGBA,gl.HALF_FLOAT,null,gl.CLAMP_TO_EDGE,gl.LINEAR):tex(w,h,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,null,gl.CLAMP_TO_EDGE,gl.LINEAR);
+ const f=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,f);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);return{t,f,w,h}}
+function size(){const r=$('stage').getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);const w=Math.max(2,Math.min(1600,Math.round(r.width*d))),h=Math.max(2,Math.round(w*r.height/r.width));
+ const sw=Math.max(2,Math.round(w*scale)),s2=Math.max(2,Math.round(h*scale));if(targets&&cv.width===w&&cv.height===h&&targets[0].w===sw)return;
+ cv.width=W=w;cv.height=Hh=h;if(targets)for(const x of targets){gl.deleteTexture(x.t);gl.deleteFramebuffer(x.f)}
+ targets=[target(sw,s2)];let a=sw,b=s2;for(let i=0;i<6;i++){a=Math.max(2,a>>1);b=Math.max(2,b>>1);targets.push(target(a,b))}}
+function pass(p,dst,src,extra){gl.useProgram(p.p);gl.bindFramebuffer(gl.FRAMEBUFFER,dst?dst.f:null);const w=dst?dst.w:W,h=dst?dst.h:Hh;gl.viewport(0,0,w,h);
+ if(p.u.R)gl.uniform2f(p.u.R,w,h);if(src){gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,src);gl.uniform1i(p.u.S,0)}
+ for(const k in extra||{})if(p.u[k])gl.uniform1f(p.u[k],extra[k])}
+
+/* ---------- listening: one pass over the whole file ---------- */
+const FPS=50,NB=64;let song=null;
+function fft(re,im){const n=re.length;for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t}}
+ for(let l=2;l<=n;l<<=1){const a=-2*Math.PI/l,wr=Math.cos(a),wi=Math.sin(a),h=l>>1;for(let i=0;i<n;i+=l){let r=1,m=0;for(let k=0;k<h;k++){const x=i+k,y=x+h,tr=re[y]*r-im[y]*m,ti=re[y]*m+im[y]*r;re[y]=re[x]-tr;im[y]=im[x]-ti;re[x]+=tr;im[x]+=ti;const q=r*wr-m*wi;m=r*wi+m*wr;r=q}}}}
+const blur=(a,s)=>{const n=a.length,r=Math.ceil(s*2.5),k=[];let z=0;for(let i=-r;i<=r;i++){const v=Math.exp(-i*i/(2*s*s));k.push(v);z+=v}const o=new Float32Array(n);for(let i=0;i<n;i++){let v=0;for(let j=-r;j<=r;j++)v+=a[Math.min(n-1,Math.max(0,i+j))]*k[j+r];o[i]=v/z}return o};
+const pct=(a,p)=>{const s=Float32Array.from(a).sort();return s[Math.min(s.length-1,Math.floor(s.length*p))]||1e-6};
+const norm=(a,p=.985)=>{const m=pct(a,p)||1e-6;return a.map(v=>Math.min(1.25,v/m))};
+async function listen(buf){
+ const sr=buf.sampleRate,c0=buf.getChannelData(0),c1=buf.numberOfChannels>1?buf.getChannelData(1):c0,F=2048,n=Math.max(8,Math.floor(buf.duration*FPS)),hop=sr/FPS;
+ const win=Float32Array.from({length:F},(_,i)=>.5-.5*Math.cos(2*Math.PI*i/F)),re=new Float32Array(F),im=new Float32Array(F);
+ const ed=Array.from({length:NB+1},(_,i)=>32*Math.pow(14000/32,i/NB)*F/sr),bands=Array.from({length:NB},()=>new Float32Array(n)),flux=new Float32Array(n);let prev=0;
+ for(let i=0;i<n;i++){const s=Math.floor(i*hop-F/2);for(let k=0;k<F;k++){const x=s+k;re[k]=x>=0&&x<c0.length?(c0[x]+c1[x])*.5*win[k]:0;im[k]=0}fft(re,im);
+  for(let b=0;b<NB;b++){const lo=ed[b],hi=Math.max(ed[b+1],lo+1);let v=0,w=0;for(let k=Math.floor(lo);k<hi;k++){v+=Math.hypot(re[k],im[k]);w++}bands[b][i]=Math.log1p(v/w*.6*(1+b*.09))}
+  let lo=0;for(let k=Math.max(1,Math.floor(40*F/sr));k<130*F/sr;k++)lo+=Math.hypot(re[k],im[k]);flux[i]=Math.max(0,lo-prev);prev=lo;
+  if(i%600===599){msg.textContent=`Listening to the whole song… ${Math.round(i/n*100)}%`;await new Promise(r=>setTimeout(r))}}
+ const mean=(a,b)=>{const o=new Float32Array(n);for(let i=0;i<n;i++){let v=0;for(let k=a;k<b;k++)v+=bands[k][i];o[i]=v/(b-a)}return norm(o)};
+ const bass=mean(0,14),mid=mean(22,42),hi=mean(48,64),loud=mean(0,64),slow=norm(blur(loud,FPS*1.1),.98).map(v=>Math.min(1,v));
+ // kicks
+ const th=pct(flux,.985)*.42,kick=[];for(let i=2;i<n-2;i++)if(flux[i]>th&&flux[i]>=flux[i-1]&&flux[i]>flux[i+1]&&(!kick.length||i-kick[kick.length-1]>FPS*.26))kick.push(i);
+ // drops: biggest rises in energy, comparing the next seconds with the previous ones
+ const cs=new Float64Array(n+1),mx=new Float32Array(n);for(let i=0;i<n;i++)cs[i+1]=cs[i]+loud[i]*.6+bass[i]*.8;const w=Math.round(FPS*3.2),av=(a,b)=>{a=Math.max(0,a);b=Math.min(n,b);return b>a?(cs[b]-cs[a])/(b-a):0};
+ for(let i=w;i<n-w;i++)mx[i]=av(i,i+w)-av(i-w,i);const order=[...mx.keys()].sort((a,b)=>mx[b]-mx[a]),drops=[];for(const i of order){if(mx[i]<Math.max(.16,mx[order[0]]*.45)||drops.length>5)break;if(drops.every(d=>Math.abs(d-i)>FPS*9))drops.push(i)}drops.sort((a,b)=>a-b);
+ const q=new Float32Array(n),acc=new Float32Array(n);let kp=-1e3,ki=0,s=0;for(let i=0;i<n;i++){while(ki<kick.length&&kick[ki]<=i)kp=kick[ki++];q[i]=Math.min(9,(i-kp)/FPS);s+=(.25+1.5*slow[i]*slow[i]+.25*bass[i])/FPS;acc[i]=s}
+ // the song as a picture: time across, pitch up. r = sharp, g = smoothed for shapes
+ const tw=Math.min(4096,gl.getParameter(gl.MAX_TEXTURE_SIZE),n),d=new Float32Array(tw*NB*2);let top=0;const sm=[];
+ for(let b=0;b<NB;b++){const m=pct(bands[b],.985);top=Math.max(top,m);sm.push([m,blur(bands[b],FPS*.38)])}
+ for(let b=0;b<NB;b++){const m=Math.max(sm[b][0],top*.22);for(let x=0;x<tw;x++){const i=Math.floor(x*n/tw);let g=0,z=0;for(let k=-2;k<=2;k++){const y=b+k;if(y<0||y>=NB)continue;const ww=3-Math.abs(k);g+=ww*sm[y][1][i]/Math.max(sm[y][0],top*.22);z+=ww}const o=(b*tw+x)*2;d[o]=Math.min(1.2,bands[b][i]/m);d[o+1]=Math.min(1.1,g/z)}}
+ if(specTex)gl.deleteTexture(specTex);specTex=tex(tw,NB,gl.RG16F,gl.RG,gl.FLOAT,d,gl.CLAMP_TO_EDGE,gl.LINEAR);
+ return{buf,dur:n/FPS,n,bass:blur(bass,1.2),mid:blur(mid,4),hi:blur(hi,1.5),loud:blur(loud,3),slow,acc,q,drops:drops.map(i=>i/FPS)};
+}
+const at=(a,t)=>{const x=Math.min(a.length-1.001,Math.max(0,t*FPS)),i=Math.floor(x);return a[i]+(a[i+1]-a[i])*(x-i)};
+function feel(t){const s=song;let X=0,Y=0;for(const d of s.drops){const u=t-d;if(u>=0&&u<9)X=Math.max(X,Math.min(1,u/.25)*Math.exp(-u*.6));if(u<.35&&u>-5){const v=(u+5)/5;Y=Math.max(Y,u<0?v*v*(3-2*v):Math.max(0,1-u/.35)**2)}}
+ const q=s.q[Math.min(s.n-1,Math.floor(t*FPS))]+(t*FPS%1)/FPS;return{T:t,P:t/s.dur,D:s.dur,B:at(s.bass,t),K:Math.exp(-q*5),Q:q,M:at(s.mid,t),H:at(s.hi,t),L:at(s.loud,t),E:at(s.slow,t),A:at(s.acc,t),X,Y}}
+
+
+/* ---------- walkers ---------- */
+let sim=null,sn=0,warm=0;
+$('gl').addEventListener('webglcontextlost',e=>{e.preventDefault();lost=true;if(playing)pause();msg.textContent='The graphics chip stopped responding. Reload the page and try a different study.'});let lost=false;
+function initSim(){const mk=(w,h,i,f,t,q,wr)=>{const x=tex(w,h,i,f,t,null,wr,q),b=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,b);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,x,0);return{t:x,f:b,w,h}};
+ sim={a:[0,1].map(()=>mk(AN,AN,gl.RGBA32F,gl.RGBA,gl.FLOAT,gl.NEAREST,gl.CLAMP_TO_EDGE)),v:[0,1].map(()=>mk(FW,FH,gl.RGBA16F,gl.RGBA,gl.HALF_FLOAT,gl.LINEAR,gl.REPEAT))};
+ for(const v of sim.v){gl.bindFramebuffer(gl.FRAMEBUFFER,v.f);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT)}
+ pass(prog('a0',VS,A0),sim.a[0]);gl.drawArrays(gl.TRIANGLES,0,3)}
+const bind=(p,n,u,t)=>{gl.activeTexture(gl.TEXTURE0+u);gl.bindTexture(gl.TEXTURE_2D,t);if(p.u[n])gl.uniform1i(p.u[n],u)};
+function step(v,W){if(!sim)initSim();sn=(sn+1)%997;let p=prog('as',VS,AS);
+ bind(p,'S',0,specTex);pass(p,sim.a[1],null,{...v,J:sn/997+.013,W});bind(p,'S',0,specTex);bind(p,'N',1,noiseTex);bind(p,'U',2,sim.a[0].t);bind(p,'V',3,sim.v[0].t);gl.drawArrays(gl.TRIANGLES,0,3);sim.a.reverse();
+ p=prog('di',VS,DI);pass(p,sim.v[1],null,{W});bind(p,'V',3,sim.v[0].t);gl.drawArrays(gl.TRIANGLES,0,3);sim.v.reverse();
+ p=prog('dv',DV,DF);pass(p,sim.v[0]);bind(p,'U',2,sim.a[0].t);gl.colorMask(true,true,true,false);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);gl.drawArrays(gl.POINTS,0,AN*AN);gl.disable(gl.BLEND);gl.colorMask(true,true,true,true)}
+
+/* ---------- transport ---------- */
+let ac=null,src=null,playing=false,run=!calm,pos=0,t0=0,draw1=true,drift=20,lt=null;
+const amt=()=>+$('amt').value,pace=()=>+$('pace').value;
+const now=()=>playing?ac.currentTime-t0:pos;
+function stop(){if(src){src.onended=null;try{src.stop()}catch(e){}src=null}}
+function start(p){if(!song)return;ac=ac||new AudioContext();ac.resume();stop();src=ac.createBufferSource();src.buffer=song.buf;src.connect(ac.destination);src.start(0,p);t0=ac.currentTime-p;playing=true;run=true;src.onended=()=>{pos=0;start(0)};label();wake()}
+function pause(){pos=now();stop();playing=false;run=false;label();wake()}
+function seek(p){pos=Math.max(0,Math.min(song.dur-.05,p));if(playing)start(pos);draw1=true}
+const label=()=>{$('play').textContent=playing?'Pause':'Play with sound'};
+$('play').onclick=()=>playing?pause():start(Math.min(pos,song?song.dur-.1:0));
+$('full').onclick=()=>{const s=document.documentElement;(document.fullscreenElement?document.exitFullscreen():s.requestFullscreen?.())?.catch?.(()=>{})};
+let idle=0;function wake(){document.body.classList.remove('idle');clearTimeout(idle);if(playing)idle=setTimeout(()=>document.body.classList.add('idle'),3200)}
+for(const e of['pointermove','pointerdown','keydown','input'])addEventListener(e,wake);
+for(const i of['amt','pace'])$(i).addEventListener('input',()=>draw1=true);
+const tl=$('tl'),tx=tl.getContext('2d');let drag=false;
+const ts=e=>{const r=tl.getBoundingClientRect();if(song)seek((e.clientX-r.left)/r.width*song.dur)};
+tl.onpointerdown=e=>{drag=true;tl.setPointerCapture(e.pointerId);ts(e)};tl.onpointermove=e=>drag&&ts(e);tl.onpointerup=()=>drag=false;
+tl.onkeydown=e=>{const k={ArrowRight:3,ArrowLeft:-3}[e.key];if(k&&song){e.preventDefault();seek(now()+k)}};
+function line(t){const d=Math.min(devicePixelRatio||1,2),w=tl.clientWidth,h=tl.clientHeight;if(tl.width!==Math.round(w*d)||tl.height!==Math.round(h*d)){tl.width=Math.round(w*d);tl.height=Math.round(h*d)}tx.setTransform(d,0,0,d,0,0);tx.clearRect(0,0,w,h);
+ const n=Math.floor(w/3),pl=t/song.dur;for(let i=0;i<n;i++){const v=at(song.slow,i/n*song.dur),y=Math.max(1.5,v*v*(h-6));tx.fillStyle=i/n<pl?SC[cur].a:'#6b6570';tx.fillRect(i*3,(h-y)/2,2,y)}tl.setAttribute('aria-valuenow',Math.round(pl*100))}
+function pick(i,h){cur=i;draw1=true;document.documentElement.style.setProperty('--a',SC[i].a);$('cap').textContent=SC[i].c;[...$('nav').children].forEach((b,k)=>b.setAttribute('aria-pressed',k===i));if(h)location.hash=SC[i].id}
+SC.forEach((s,i)=>{const b=document.createElement('button');b.textContent=s.n;b.onclick=()=>pick(i,true);$('nav').append(b)});
+const byHash=()=>pick(Math.max(0,SC.findIndex(s=>'#'+s.id===location.hash)));addEventListener('hashchange',byHash);byHash();
+async function load(file){try{pause();msg.textContent='Opening your song…';ac=ac||new AudioContext();const b=await ac.decodeAudioData(await file.arrayBuffer());song=await listen(b);soften();pos=0;msg.textContent='';start(0)}catch(e){msg.textContent='That file could not be read as audio. Try an MP3, WAV or M4A.';setTimeout(()=>msg.textContent='',4500)}}
+$('file').onchange=e=>e.target.files[0]&&load(e.target.files[0]);
+addEventListener('dragover',e=>e.preventDefault());addEventListener('drop',e=>{e.preventDefault();e.dataTransfer.files[0]&&load(e.dataTransfer.files[0])});
+// nothing in these pictures may jump: every signal is smoothed forward and backward in time, so swells begin slightly before the note
+function soften(){song.bass=blur(song.bass,FPS*.16);song.mid=blur(song.mid,FPS*.2);song.hi=blur(song.hi,FPS*.12);song.slow=blur(song.slow,FPS*1.2)}
+
+/* ---------- frame ---------- */
+function vals(t){const v=feel(t),g=amt();v.G=g;for(const k of['B','M','H','L','X'])v[k]*=g;v.E=.45+(v.E-.45)*Math.min(1.5,g);
+ const a=at(song.acc,t);if(lt!==null){const d=a-lt;drift+=d>0&&d<1?d*pace():0}lt=a;v.A=drift;return v}
+function render(t,dt=0){size();const s=SC[cur],v=vals(t);
+ if(s.sim){if(!sim){initSim();warm=260}for(let i=0;i<2&&warm>0;i++,warm--)step(v,1);if(warm>0)draw1=true;let w=dt*60*pace();while(w>.02){const k=Math.min(1,w);step(v,Math.max(k,.25));w-=1}}
+ const p=prog(s.id,VS,s.f);pass(p,targets[0],null,v);bind(p,'S',0,specTex);bind(p,'N',1,noiseTex);if(s.sim)bind(p,'V',3,sim.v[0].t);gl.drawArrays(gl.TRIANGLES,0,3);
+ const dn=prog('dn',VS,DOWN),up=prog('up',VS,UP),cm=prog('cm',VS,COMP);
+ for(let i=1;i<7;i++){pass(dn,targets[i],targets[i-1].t,{Z:i===1?1:0});gl.drawArrays(gl.TRIANGLES,0,3)}
+ gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);for(let i=6;i>1;i--){pass(up,targets[i-1],targets[i].t);gl.drawArrays(gl.TRIANGLES,0,3)}gl.disable(gl.BLEND);
+ pass(cm,null,targets[0].t,{T:t,Z:s.z*.16,W:s.w});bind(cm,'G',1,targets[1].t);gl.drawArrays(gl.TRIANGLES,0,3)}
+const px=new Uint8Array(4),sync=()=>gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);let last=0,avg=0,cnt=0,lw=0;
+function tick(ms){requestAnimationFrame(tick);if(!song||lost)return;const dt=Math.min(100,ms-last);last=ms;
+ if(run&&!playing&&!drag){pos+=dt/1000;if(pos>=song.dur-.05)pos=0}
+ const t=Math.min(song.dur-.02,Math.max(0,now())),sw=innerWidth*innerHeight;if(!run&&!draw1&&sw===lw)return;draw1=false;lw=sw;
+ try{render(t,run?dt/1000:0);line(t)}catch(e){console.error(e);msg.textContent='This picture could not start on this device’s graphics chip.';run=false;return}
+ if(run&&(cnt+=dt)>900){cnt=0;sync();const a=performance.now();render(t,1/60);sync();avg=performance.now()-a;if(avg>13&&scale>.34)scale=Math.max(.34,scale*Math.max(.55,Math.sqrt(10/avg)));else if(avg<6&&scale<.95)scale=Math.min(.95,scale*1.08)}}
+(async()=>{
+ if(!gl){msg.textContent='This page needs WebGL 2, and this browser has it missing or switched off. Try Chrome or Safari.';return}
+ hdr=!!gl.getExtension('EXT_color_buffer_float');gl.getExtension('OES_texture_float_linear');
+ vao=gl.createVertexArray();gl.bindVertexArray(vao);const v=new Uint8Array(65536),r=new Uint8Array(262144);let s=1234567;for(let i=0;i<65536;i++){s=(s*16807)%2147483647;v[i]=s>>8&255}
+ for(let y=0;y<256;y++)for(let x=0;x<256;x++){const o=(y*256+x)*4,x1=(x+1)&255,y1=((y+1)&255)*256;r[o]=v[y*256+x];r[o+1]=v[y*256+x1];r[o+2]=v[y1+x];r[o+3]=v[y1+x1]}
+ noiseTex=tex(256,256,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,r,gl.REPEAT,gl.NEAREST);
+ try{const r=await fetch('drift.mp3');if(!r.ok)throw Error('track '+r.status);song=await listen(await new OfflineAudioContext(2,1,44100).decodeAudioData(await r.arrayBuffer()));soften();pos=34;msg.textContent=''}catch(e){console.error(e);msg.textContent='The track could not be loaded here. Try “Use your own song”.'}
+ requestAnimationFrame(tick)})();
+window.sketch={pick,seek:t=>{run=false;pos=t;draw1=true},run:(i,t,sec)=>{pick(i);run=false;scale=.8;for(let k=0;k<sec*60;k++){const v=vals(t+k/60);if(SC[i].sim)step(v,pace())}pos=t+sec;draw1=true},cost:(i,t,n=10)=>{pick(i);run=false;render(t,1/60);sync();const a=performance.now();for(let k=0;k<n;k++){render(t+k/60,1/60);sync()}return+((performance.now()-a)/n).toFixed(1)},grow:async(t,sec)=>{pick(1);run=false;scale=.8;for(let k=0;k<sec*60;k++){step(vals(t+k/60),pace());if(k%20===19){sync();await new Promise(r=>{const c=new MessageChannel();c.port1.onmessage=r;c.port2.postMessage(0)})}}},shot:t=>{run=false;pos=t;render(t,0);return $('gl').toDataURL('image/jpeg',.9)},info:()=>({dur:song?.dur,drops:song?.drops,scale,avg})};
+}
+</script></body></html>

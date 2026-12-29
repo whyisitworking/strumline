@@ -1,0 +1,11 @@
+# Songs and videos are private: they never leave this Mac.
+listening/
+*.mp3
+*.m4a
+*.wav
+*.mp4
+*.mov
+target/
+.DS_Store
+.claude/
+.omc/
