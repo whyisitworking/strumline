@@ -405,8 +405,25 @@ fn each_song_can_have_its_own_scene() {
     let said = good(&dir, &["scene=hall", "a.wav", "b.wav", "scene=star-chart", "join=1", "--check"]);
     assert!(said.contains("scene=hall\n") && said.contains("scene=star-chart join=1\n"), "{said}");
 
-    // A command that gives a song another scene than the playlist file does.
+    // A change of scene takes longer, unless join= is written.
+    let songs = ["a.wav", "scene=hall", "b.wav", "scene=star-chart", "c.wav", "scene=star-chart", "--check"];
+    for name in ["a.wav", "b.wav", "c.wav"] {
+        song(&dir, name, 9.0, 0);
+    }
+    let said = good(&dir, &songs);
+    assert!(said.contains("scene=star-chart join=8\n") && said.contains("scene=star-chart\n"), "{said}");
+    assert!(!good(&dir, &[&["join=4"], &songs[..]].concat()).contains("join="));
     let list = dir.join("several-places.playlist");
+    std::fs::write(&list, "a.wav  scene=hall\nb.wav  scene=star-chart\nc.wav  scene=star-chart\n").unwrap();
+    let written = |join| ["a.wav", "scene=hall", "b.wav", "scene=star-chart", join, "c.wav", "scene=star-chart", "--check"];
+    good(&dir, &written("join=8"));
+    let why = refused(&dir, &written("join=4"));
+    assert!(why.contains("the command says join=4, and the playlist file says join=8."), "{why}");
+    for (kind, name) in ["a.wav", "b.wav", "c.wav"].iter().enumerate() {
+        song(&dir, name, 2.0, kind);
+    }
+
+    // A command that gives a song another scene than the playlist file does.
     std::fs::write(&list, "scene=hall  join=1\n\na.wav\nb.wav  scene=star-chart\n").unwrap();
     good(&dir, &["a.wav", "scene=hall", "b.wav", "scene=star-chart", "--check"]);
     let why = refused(&dir, &["scene=hall", "a.wav", "b.wav", "scene=lake", "--check"]);

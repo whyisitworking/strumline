@@ -2,7 +2,7 @@ mod common;
 use common::{folder, gpu, tool};
 use skia_safe::{Canvas, Color, Color4f};
 use std::process::Command;
-use strumline::audio::{Part, decode, encode_m4a, fade_cuts};
+use strumline::audio::{Part, decode, encode_m4a, fade_cuts, fade_joins};
 use strumline::draw::Scene;
 use strumline::timing::listen;
 use strumline::video::{DRAFT, FULL, SOUND_RATE, Size, save};
@@ -109,6 +109,26 @@ fn a_part_of_a_song_stays_together() {
     save(&Flashes(timing.strums.iter().map(|s| s.0).collect()), &sound, timing.end, DRAFT, &out, |_, _| {}).unwrap();
     let (seen, heard) = starts(&out);
     together(&seen, &heard, 3);
+}
+
+#[test]
+fn a_cut_song_fades_over_its_half_of_a_change() {
+    // Ten steps are a second, and every moment has two channels.
+    let faded = |from: f64, to: Option<f64>, joins: [usize; 2]| {
+        let mut sound = vec![1.0f32; 200];
+        fade_joins(&mut sound, 10, 2, &Part { from, to }, joins);
+        assert!(sound.chunks_exact(2).all(|both| both[0] == both[1]));
+        sound.into_iter().step_by(2).collect::<Vec<f32>>()
+    };
+    let both = faded(5.0, Some(15.0), [40, 20]);
+    assert_eq!((both[0], both[20], both[40], both[60], both[79], both[89], both[99]), (0.0, 0.5, 1.0, 1.0, 1.0, 0.5, 0.0));
+    assert!(both[..=40].windows(2).all(|w| w[0] < w[1]) && both[79..].windows(2).all(|w| w[0] > w[1]));
+    // A song's own start and end stay as they are, and where nothing comes before or after, the short fade stays.
+    assert_eq!(faded(0.0, None, [40, 20]), [1.0; 100]);
+    assert_eq!(faded(0.0, Some(10.0), [40, 20])[..80], [1.0; 80]);
+    let mut short = vec![1.0f32; 200];
+    fade_cuts(&mut short, 10, 2, &Part { from: 5.0, to: Some(15.0) });
+    assert_eq!(faded(5.0, Some(15.0), [0, 0]), short.into_iter().step_by(2).collect::<Vec<f32>>());
 }
 
 #[test]

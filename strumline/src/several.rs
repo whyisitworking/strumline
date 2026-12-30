@@ -1,5 +1,5 @@
 //! Playlists: several songs in one video, from the command or a `.playlist` file to the finished video.
-use crate::{Asked, Cli, Visual, Wish, ask, check_out, draw, label_of_video, page, show_drawn, show_flicker, sound};
+use crate::{Asked, Cli, Visual, Wish, ask, check_out, draw, label_of_video, page, show_drawn, show_flicker};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::Serialize;
 use std::collections::btree_map::Entry;
@@ -7,13 +7,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use strumline::audio::decode;
+use strumline::audio::{decode, fade_joins};
 use strumline::bright::Bright;
 use strumline::draw::Scene;
 use strumline::figure::FEWEST;
 use strumline::film::Film;
 use strumline::flicker::Flicker;
-use strumline::language::{Colour, Group, Item, NUMBERS, arrange, colour, command, item, number, part_value};
+use strumline::language::{Colour, Group, Item, NUMBERS, arrange, colour, command, item, normal_join, number, part_value};
 use strumline::loudness;
 use strumline::parts::{self, Parts};
 use strumline::pick;
@@ -25,8 +25,13 @@ use strumline::timeline::{Piece, Song, Timeline};
 use strumline::timing::{Timing, beside, fingerprint, listen};
 use strumline::video::{SOUND_RATE, Size, Undrawn, catch_stop, draw_pictures, stopped};
 
-/// Seconds of picture that each figure is looked at before and after its song. No join is longer on one side.
-const MARGIN: f64 = 5.0;
+/// Seconds of picture that a figure is looked at before and after its song: 5, or more where its half of a join is longer.
+fn margin(timeline: &Timeline, song: usize) -> f64 {
+    let slot = &timeline.slots[song];
+    let after = timeline.slots.get(song + 1).map_or(0, |next| next.join - slot.after);
+    ((slot.join - slot.before).max(after) as f64 / timeline.fps as f64).max(5.0)
+}
+
 /// Bytes for a second of a 1920 x 1080 scene at 60 pictures a second. Half as many on black.
 const BYTES: f64 = 4e6;
 
@@ -206,7 +211,6 @@ fn plain(all: &Group, songs: &[(PathBuf, Group)], folder: &Path, normal: bool) -
             ("light", "1"),
             ("haze", "1"),
             ("glow", "1"),
-            ("join", "4"),
             ("part", "0:00-end"),
             ("strums", ""),
             ("out", ""),
@@ -219,7 +223,16 @@ fn plain(all: &Group, songs: &[(PathBuf, Group)], folder: &Path, normal: bool) -
             every.entry(name.into()).or_insert_with(|| value.into());
         }
     }
-    (every, songs.iter().map(|(song, own)| (real(song), settings(own))).collect())
+    let mut own: Vec<(PathBuf, Group)> = songs.iter().map(|(song, own)| (real(song), settings(own))).collect();
+    if normal && !every.contains_key("join") {
+        // How long a change normally is depends on the scenes around it.
+        let place = |i: usize| songs[i].1.get("scene").or(all.get("scene"));
+        for (i, (_, own)) in own.iter_mut().enumerate() {
+            let join = normal_join(i > 0 && place(i) != place(i - 1));
+            own.entry("join".into()).or_insert_with(|| join.to_string());
+        }
+    }
+    (every, own)
 }
 
 /// A colour as it is written after `colour=`.
@@ -283,8 +296,13 @@ fn plan(cli: &Cli, asked: &Asked) -> Result<Plan> {
     }
     let given: Vec<Option<String>> = songs.iter().map(|wish| wish.colour.as_ref().map(written_colour)).collect();
     let colours = pick::colours(&given.iter().map(Option::as_deref).collect::<Vec<_>>(), &visuals);
-    let lengths: Vec<Song> =
-        songs.iter().zip(&timings).map(|(wish, timing)| Song { name: name_of(&wish.song), end: timing.end, join: wish.join }).collect();
+    let length = |i: usize| Song {
+        name: name_of(&songs[i].song),
+        end: timings[i].end,
+        join: songs[i].join,
+        moves: i > 0 && songs[i].place != songs[i - 1].place,
+    };
+    let lengths: Vec<Song> = (0..songs.len()).map(length).collect();
     let timeline = Timeline::new(&lengths, asked.size.fps)?;
     Ok(Plan { timings, visuals, colours, timeline })
 }
@@ -299,7 +317,7 @@ fn table(asked: &Asked, plan: &Plan) {
             settings.push(format!("scene={}", place.name()));
         }
         settings.extend(wish.numbers().map(|(name, value)| format!("{name}={value}")));
-        if i > 0 && wish.join != 4.0 {
+        if i > 0 && wish.join != normal_join(wish.place != asked.songs[i - 1].place) {
             settings.push(format!("join={}", wish.join));
         }
         if !wish.part.is_whole() {
@@ -386,10 +404,12 @@ struct SongRecipe<'a> {
     glow: f64,
     /// The first picture of the piece, in the song's own time.
     first: i64,
-    /// The change into the song, where the piece has some of it: its frames to each side.
-    rise: Option<usize>,
-    /// The change out of the song, in the same way: where its middle is, and its frames to each side.
-    fall: Option<(usize, usize)>,
+    /// The change into the song, where the piece has some of it: how many of its frames are in the song, and how many
+    /// there are.
+    rise: Option<(usize, usize)>,
+    /// The change out of the song, in the same way, with the frame where the song ends in front.
+    fall: Option<(usize, usize, usize)>,
+    margin: f64,
 }
 
 fn keys(asked: &Asked, plan: &Plan, pieces: &[Piece]) -> Result<Vec<String>> {
@@ -403,8 +423,10 @@ fn keys(asked: &Asked, plan: &Plan, pieces: &[Piece]) -> Result<Vec<String>> {
         let song = |&i: &usize| {
             let (wish, timing, slot) = (&asked.songs[i], &plan.timings[i], plan.timeline.slots[i]);
             let first = piece.first as i64 - slot.start as i64;
-            let shows =
-                |middle: usize, half: usize| first < (middle + half) as i64 && first + piece.frames as i64 > middle as i64 - half as i64;
+            // Whether the piece has some of a change of so many frames that ends there.
+            let shows = |end: usize, long: usize| first < end as i64 && first + piece.frames as i64 > end as i64 - long as i64;
+            let next = plan.timeline.slots.get(i + 1).map_or(0, |next| next.join);
+            let over = slot.frames - slot.after + next;
             SongRecipe {
                 song: &timing.song,
                 timing: &timings[i],
@@ -421,8 +443,9 @@ fn keys(asked: &Asked, plan: &Plan, pieces: &[Piece]) -> Result<Vec<String>> {
                 haze: wish.spot.haze,
                 glow: wish.glow,
                 first,
-                rise: shows(0, slot.before).then_some(slot.before),
-                fall: shows(slot.frames, slot.after).then_some((slot.frames, slot.after)),
+                rise: shows(slot.before, slot.join).then_some((slot.before, slot.join)),
+                fall: shows(over, next).then_some((slot.frames, slot.after, next)),
+                margin: margin(&plan.timeline, i),
             }
         };
         parts::key(&Recipe {
@@ -597,7 +620,12 @@ fn draw_missing(asked: &Asked, plan: &Plan, parts: &Parts, missing: &[(&Piece, &
                 }
             };
             if let Entry::Vacant(free) = actors.entry(i) {
-                free.insert(stages[at].1.actor(figure(asked, plan, i)?, plan.timings[i].end, MARGIN, &asked.songs[i].spot));
+                free.insert(stages[at].1.actor(
+                    figure(asked, plan, i)?,
+                    plan.timings[i].end,
+                    margin(&plan.timeline, i),
+                    &asked.songs[i].spot,
+                ));
             }
         }
         let timeline = &plan.timeline;
@@ -621,12 +649,19 @@ fn draw_missing(asked: &Asked, plan: &Plan, parts: &Parts, missing: &[(&Piece, &
     Ok(())
 }
 
-/// The sound of the whole video, one song after the other, each as long as its pictures.
+/// The sound of the whole video. Each song is as long as its pictures. Where the next one starts before a song is over, both are heard.
 fn write_sound(asked: &Asked, timeline: &Timeline, pipe: &mut dyn Write) -> Result<()> {
-    for (wish, slot) in asked.songs.iter().zip(&timeline.slots) {
+    let long = (SOUND_RATE / timeline.fps) as usize;
+    // What is left of the song before.
+    let mut rest = Vec::<f32>::new();
+    for (i, (wish, slot)) in asked.songs.iter().zip(&timeline.slots).enumerate() {
         ensure!(!stopped(), "stopped");
-        let mut samples = sound(&wish.song, &wish.part, SOUND_RATE)?;
-        samples.resize(slot.frames * (SOUND_RATE / timeline.fps) as usize * 2, 0.0);
+        let mut samples = decode(&wish.song, SOUND_RATE, 2, &wish.part)?;
+        fade_joins(&mut samples, SOUND_RATE, 2, &wish.part, [slot.before * long, slot.after * long]);
+        samples.resize(slot.frames * long * 2, 0.0);
+        samples.iter_mut().zip(&rest).for_each(|(s, before)| *s += before);
+        let own = timeline.slots.get(i + 1).map_or(slot.frames, |next| next.start - slot.start);
+        rest = samples.split_off(own * long * 2);
         for some in samples.chunks(1 << 16) {
             pipe.write_all(&some.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>())?;
         }

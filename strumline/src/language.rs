@@ -75,6 +75,11 @@ pub fn scene(value: &str) -> Result<Option<Place>> {
     Err(unknown("scene", value, &known))
 }
 
+/// The seconds of change into a song where `join=` is not written. Another scene comes slowly.
+pub fn normal_join(moves: bool) -> f64 {
+    if moves { 14.5 } else { 4.0 }
+}
+
 /// A value of one of `NUMBERS`. Only digits, with a point between them if needed.
 pub fn number(name: &str, value: &str) -> Result<f64> {
     let (kind, low, high, example) = match name {
@@ -82,7 +87,7 @@ pub fn number(name: &str, value: &str) -> Result<f64> {
         "light" => ("a number", 0.3, 2.0, "0.6"),
         "haze" => ("a number", 0.0, 2.0, "1.5"),
         "glow" => ("a number", 0.0, 1.5, "0.5"),
-        "join" => ("a number", 1.0, 10.0, "4"),
+        "join" => ("a number", 1.0, 20.0, "4"),
         "width" => ("an even number", 240.0, 3840.0, "1920"),
         "height" => ("an even number", 240.0, 3840.0, "1080"),
         _ => ("a number", 0.0, 1.0, "0.5"),

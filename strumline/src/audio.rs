@@ -1,4 +1,5 @@
 //! Sound in and out, through ffmpeg.
+use crate::draw::ease;
 use anyhow::{Context, Result, bail};
 use std::ffi::OsString;
 use std::io::{ErrorKind, Read, Write};
@@ -108,6 +109,25 @@ pub fn encode_m4a(samples: &[f32], rate: u32, channels: u16, out: &Path) -> Resu
         bail!("Could not write {} ({})", out.display(), String::from_utf8_lossy(&done.stderr).trim());
     }
     std::fs::rename(&temporary.0, out).with_context(|| format!("Could not write {}", out.display()))
+}
+
+/// The same for a song between others: a cut end fades over the whole of its half of the change, so many samples of each channel
+/// before and after. The song's own start and end stay as they are.
+pub fn fade_joins(samples: &mut [f32], rate: u32, channels: u16, part: &Part, [before, after]: [usize; 2]) {
+    // The next song is soon there, and only the one before it takes its time to go.
+    let before = if part.from > 0.0 { before.min(rate as usize * 3 / 2) } else { 0 };
+    let after = if part.to.is_some() { after } else { 0 };
+    // Where nothing comes before or after, the short fade stays.
+    let outer = Part { from: if before > 0 { 0.0 } else { part.from }, to: part.to.filter(|_| after == 0) };
+    fade_cuts(samples, rate, channels, &outer);
+    let ch = channels as usize;
+    let gain = |i: usize, long: usize| ease(i as f64 / long as f64) as f32;
+    for (i, frame) in samples.chunks_exact_mut(ch).take(before).enumerate() {
+        frame.iter_mut().for_each(|s| *s *= gain(i, before));
+    }
+    for (i, frame) in samples.chunks_exact_mut(ch).rev().take(after).enumerate() {
+        frame.iter_mut().for_each(|s| *s *= gain(i, after));
+    }
 }
 
 /// Softens the ends of a stretch that was cut out of a song.

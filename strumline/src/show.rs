@@ -63,16 +63,19 @@ impl Film for OnBlack<'_> {
 
 impl InScenes<'_> {
     fn seen(&self, t: f64) -> Vec<Seen<'_>> {
-        let roles = |actors| seen(self.timeline, actors, t).map(|(actor, strength, inside)| Role { actor, inside, strength }).collect();
-        let mut scenes: Vec<Seen> = self.scenes.iter().map(|(stage, actors)| (*stage, roles(actors), 1.0)).collect();
-        if scenes.len() > 1 {
-            scenes.retain(|(_, roles, _)| !roles.is_empty());
-        }
-        if scenes.len() > 1 {
-            for (_, roles, share) in &mut scenes {
-                // The scene fades, so its figures do not fade in it as well.
-                *share = roles.iter().map(|role| role.strength).sum();
-                roles.iter_mut().for_each(|role| role.strength /= *share);
+        let share = |actors: &[(usize, &Actor)]| actors.iter().map(|(song, _)| self.timeline.strength(*song, t)).sum::<f64>();
+        let changes = self.scenes.iter().filter(|(_, actors)| share(actors) > 0.0).count() > 1;
+        let mut scenes = Vec::new();
+        for (stage, actors) in &self.scenes {
+            let role = |&(song, actor): &(usize, _)| {
+                let strength = self.timeline.strength(song, t);
+                // While the scene fades, its figure goes before the figure of the other scene comes.
+                let own = if changes { self.timeline.alone(song, t) } else { strength };
+                (strength > 0.0).then(|| Role { actor, inside: self.timeline.inside(song, t), strength: own })
+            };
+            let roles: Vec<Role> = actors.iter().filter_map(role).collect();
+            if self.scenes.len() == 1 || !roles.is_empty() {
+                scenes.push((*stage, roles, if changes { share(actors) } else { 1.0 }));
             }
         }
         scenes

@@ -14,8 +14,8 @@ use strumline::fern::Fern;
 use strumline::film::Film;
 use strumline::flicker::LIMIT;
 use strumline::language::{
-    Colour, Group, IN_SCENE, Item, NUMBERS, SETTINGS, WHOLE, arrange, colour, command, fps, hdr, item, number, part, part_value, scene,
-    unknown,
+    Colour, Group, IN_SCENE, Item, NUMBERS, SETTINGS, WHOLE, arrange, colour, command, fps, hdr, item, normal_join, number, part,
+    part_value, scene, unknown,
 };
 use strumline::look::Look;
 use strumline::loudness;
@@ -253,10 +253,11 @@ fn ask(mut all: Group, mut songs: Vec<(PathBuf, Group)>, cli: &Cli) -> Result<As
         "Some songs have a scene and others have none. Give every song a scene, or put scene= before the first song."
     );
     let mut wishes: Vec<Wish> = Vec::new();
-    for ((song, own), place) in songs.iter().zip(places) {
+    for (i, (song, own)) in songs.iter().enumerate() {
+        let join = normal_join(i > 0 && places[i] != places[i - 1]);
         let mut settings = all.clone();
         settings.extend(own.clone());
-        wishes.push(wish(song, &settings, place, several, cli)?);
+        wishes.push(wish(song, &settings, places[i], join, several, cli)?);
     }
 
     let scene = wishes[0].place.is_some();
@@ -323,7 +324,7 @@ fn one_way(all: &Group, songs: &[(PathBuf, Group)], cli: &Cli) -> Result<()> {
 }
 
 /// What is asked for one song, by its settings and those for all songs together.
-fn wish(song: &Path, settings: &Group, place: Option<Place>, several: bool, cli: &Cli) -> Result<Wish> {
+fn wish(song: &Path, settings: &Group, place: Option<Place>, join: f64, several: bool, cli: &Cli) -> Result<Wish> {
     let mut spot = layout::Wish::default();
     for name in IN_SCENE {
         let Some(value) = settings.get(name) else { continue };
@@ -353,7 +354,7 @@ fn wish(song: &Path, settings: &Group, place: Option<Place>, several: bool, cli:
         glow: settings.get("glow").map(|value| number("glow", value)).transpose()?.unwrap_or(1.0),
         part: settings.get("part").map(|value| part(value)).transpose()?.unwrap_or(cli.hearing.part()),
         strums: strums.or_else(|| cli.hearing.strums_from.clone()),
-        join: settings.get("join").map(|value| number("join", value)).transpose()?.unwrap_or(4.0),
+        join: settings.get("join").map(|value| number("join", value)).transpose()?.unwrap_or(join),
     })
 }
 

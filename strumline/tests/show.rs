@@ -252,16 +252,16 @@ fn a_change_of_scene_fades_from_one_place_to_the_other() {
     let timeline = songs(2);
     let both = InScenes { timeline: &timeline, scenes: vec![(&hall, vec![(0, &first[0])]), (&chart, vec![(1, &second[0])])] };
     assert!(both.has_grain());
-    let alone = |song: usize, t: f64| {
+    let alone = |song: usize, t: f64, strength: f64| {
         let (stage, actor) = if song == 0 { (&hall, &first[0]) } else { (&chart, &second[0]) };
-        (stage, [Role { actor, inside: timeline.inside(song, t), strength: 1.0 }])
+        (stage, [Role { actor, inside: timeline.inside(song, t), strength }])
     };
     let picture = |song: usize, t: f64| {
-        let (stage, role) = alone(song, t);
+        let (stage, role) = alone(song, t, 1.0);
         stage.with(&role, t, SMALL).unwrap()
     };
     let light = |song: usize, t: f64| {
-        let (stage, role) = alone(song, t);
+        let (stage, role) = alone(song, t, 1.0);
         stage.light_with(&role, t, SMALL).unwrap()
     };
 
@@ -277,16 +277,40 @@ fn a_change_of_scene_fades_from_one_place_to_the_other() {
     let [ours, new, old] = [both.light(last, SMALL).unwrap(), light(1, last), light(0, last)].map(|picture| bright(&picture));
     assert!(ours.iter().zip(&new).zip(&old).all(|((ours, new), old)| (ours - new).abs() <= (old + new) / 1000.0 + 0.002 * new + 1e-5));
 
-    // In the middle, the mean of the light of both.
+    // In the middle, the mean of the light of both places, without any figure.
     let bytes = |picture: &[u8]| linear(picture.iter().map(|v| *v as f32 / 255.0));
-    let mean = |a: Vec<f32>, b: Vec<f32>| -> Vec<f32> { a.iter().zip(&b).map(|(a, b)| (a + b) / 2.0).collect() };
+    let mean = |[a, b]: [Vec<f32>; 2]| -> Vec<f32> { a.iter().zip(&b).map(|(a, b)| (a + b) / 2.0).collect() };
     let near = |ours: Vec<f32>, wanted: Vec<f32>| {
         ours.iter().zip(&wanted).all(|(a, b)| (a.powf(1.0 / 2.2) - b.powf(1.0 / 2.2)).abs() <= 1.01 / 255.0)
     };
-    let wanted = mean(bytes(&picture(0, MIDDLE)), bytes(&picture(1, MIDDLE)));
+    let dark = [0, 1].map(|song| alone(song, MIDDLE, 0.0));
+    let wanted = mean(dark.each_ref().map(|(stage, role)| bytes(&stage.with(role, MIDDLE, SMALL).unwrap())));
     assert!(near(bytes(&both.picture(MIDDLE, SMALL).unwrap()), wanted));
-    let wanted = mean(bright(&light(0, MIDDLE)), bright(&light(1, MIDDLE)));
+    let wanted = mean(dark.each_ref().map(|(stage, role)| bright(&stage.light_with(role, MIDDLE, SMALL).unwrap())));
     assert!(near(bright(&both.light(MIDDLE, SMALL).unwrap()), wanted));
+}
+
+#[test]
+fn two_figures_in_different_scenes_are_never_seen_together() {
+    if gpu().is_none() {
+        return;
+    }
+    let figure = || Box::new(Block::new(100.0, 200.0, 440.0, 700.0)) as Box<dyn Scene>;
+    let nothing = || Box::new(Block { until: -1e9, ..Block::new(0.0, 0.0, 1.0, 1.0) }) as Box<dyn Scene>;
+    let place = |place| stage_and_actors(vec![(figure(), Wish::default()), (nothing(), Wish::default())], place, 8.0);
+    let [(lake, first), (forest, second)] = [Place::Lake, Place::Forest].map(place);
+    let timeline = songs(2);
+    // Each figure can be there or not.
+    let film = |a: usize, b: usize| InScenes {
+        timeline: &timeline,
+        scenes: vec![(&lake, vec![(0, &first[a])]), (&forest, vec![(1, &second[b])])],
+    };
+    let (both, only_first, only_second) = (film(0, 0), film(0, 1), film(1, 0));
+    for i in (90..=150).step_by(4) {
+        let picture = |film: &InScenes| film.picture(i as f64 / 30.0, SMALL).unwrap();
+        let ours = picture(&both);
+        assert!((i <= 120 && ours == picture(&only_first)) || (i >= 120 && ours == picture(&only_second)), "picture {i}");
+    }
 }
 
 fn bright(light: &[u16]) -> Vec<f32> {
@@ -313,14 +337,16 @@ fn a_change_of_scene_has_no_jump() {
     let ordinary = moments().map(|t| linear(film.picture(t, SMALL).unwrap().iter().map(|v| *v as f32 / 255.0))).collect();
     let hdr = moments().map(|t| bright(&film.light(t, SMALL).unwrap())).collect();
     for (name, pictures) in [("ordinary", ordinary), ("HDR", hdr)] {
+        let mean = |picture: &[f32]| picture.iter().map(|v| *v as f64).sum::<f64>() / picture.len() as f64;
+        let light = mean(&pictures[0]).max(mean(pictures.last().unwrap()));
         let (steps, all) = steps(pictures);
         // What the scenes move by themselves, before and after.
         let usual = steps[..5].iter().chain(&steps[67..]).copied().fold(0.0, f64::max);
         let most = steps.iter().copied().fold(0.0, f64::max);
         println!("{name}: at most {most:.5} from one picture to the next, usually {usual:.5}, and {all:.4} in all");
         assert!(all > 0.01, "{name}: {all}");
-        // The fastest the change goes is 1.5 sixtieths a picture.
-        assert!(most <= usual + all * 1.5 / 60.0 * 1.1, "{name}: {most}");
+        // A figure fades within half of the change while its scene fades as well. Together that goes at most 3.7 sixtieths a picture.
+        assert!(most <= usual + light * 3.7 / 60.0 * 1.1, "{name}: {most}");
     }
 }
 
