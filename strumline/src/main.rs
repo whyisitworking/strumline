@@ -31,7 +31,7 @@ mod several;
 
 /// Glowing lines that follow the strums of a song.
 #[derive(Parser)]
-#[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
+#[command(version, args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
@@ -54,7 +54,7 @@ struct Cli {
     /// Turn all the colours round the colour wheel by this many degrees
     #[arg(long, value_name = "DEGREES", allow_negative_numbers = true)]
     colour: Option<i32>,
-    /// Replace the video that is already there. For a playlist, also start its file afresh if the command says otherwise
+    /// Replace the video that is already there, with out= and for several songs. For a playlist, also start its file afresh if the command says otherwise
     #[arg(long)]
     force: bool,
     /// Check everything and print what would be made, without drawing
