@@ -97,7 +97,8 @@ pub fn save(
     }
     // Ctrl-C ends the save instead of the program, so that nothing half-finished is left.
     catch_stop();
-    let [pictures, samples] = [pictures, samples].map(Leftover);
+    // In this order, so that the lock file is the last to go.
+    let [samples, pictures] = [samples, pictures].map(Leftover);
     lock.set_len(0).with_context(said)?;
     let sound = &sound[..sound.len().min((end * SOUND_RATE as f64).round() as usize * 2)];
     lock.write_all(&sound.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>()).with_context(said)?;
