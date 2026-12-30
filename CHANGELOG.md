@@ -18,10 +18,9 @@
 - Without a figure, `strumline song.mp3` draws the ring.
 - `--version` says which version you have.
 - Changes that you make to a `.timing.json` file by hand are never lost: listening again keeps every earlier version, as `.bak`, `.bak2` and so on.
-- Two runs on the same song at the same time no longer fail. The second one waits and uses the timings of the first.
+- Two runs can listen to the same song at the same time. The second one waits, and uses the timings of the first if it asks for the same part.
 - Fixed: for some parts, such as from 1:30.21, the saved timings were never used again.
-- Fixed: timings that you changed while a playlist was still listening to its songs were not drawn.
-- Ctrl-C always says "stopped". When the graphics chip refuses a video, the message says why.
+- Ctrl-C while a video is being drawn always says that it was stopped. When the graphics chip refuses a scene, the message says why.
 
 ## 0.1.0 - 2026-12-30
 
