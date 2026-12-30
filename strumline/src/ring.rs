@@ -20,6 +20,7 @@ pub struct Ring {
     bar: Color4f,
     hot: Color4f,
     cloud: Color4f,
+    end: f64,
 }
 
 impl Ring {
@@ -31,7 +32,7 @@ impl Ring {
     pub fn from_timing(timing: &Timing, look: impl Into<Look>) -> Ring {
         let look = look.into();
         let [bar, hot, cloud] = [(0xff5a3c, 0.0), (0xffc9a8, 1.0), (0xff2a1a, 0.5)].map(|(c, place)| look.colour(c, place));
-        Ring { page: Page::TALL, pulse: Pulse::hear(timing), pitches: timing.pitches.clone(), bar, hot, cloud }
+        Ring { page: Page::TALL, pulse: Pulse::hear(timing), pitches: timing.pitches.clone(), bar, hot, cloud, end: timing.end }
     }
 
     fn loud(&self, k: usize, t: f64) -> f64 {
@@ -50,11 +51,17 @@ impl Scene for Ring {
         // Anticlockwise from the upper left, over the bottom, to the upper right.
         let way = |k: f64| -FRAC_PI_2 - TAU * mix(OPEN / 2.0, 1.0 - OPEN / 2.0, k / (PITCHES - 1) as f64);
         let on = |a: f64, r: f64| [CENTRE[0] + a.cos() * r, CENTRE[1] + a.sin() * r];
-        let level: Vec<f64> = (0..PITCHES).map(|k| self.loud(k, t)).collect();
+        // Before the song the bars rest, and after it they die away with the glow.
+        let (moment, left) = self.pulse.heard(t);
+        // What dies away is the last that was heard, not the silence after the last analysis frame.
+        let last = self.pitches.len().saturating_sub(1) as f64 / frame_rate();
+        let moment = if t < self.end { moment } else { moment.min(last) };
+        let left = if t < 0.0 { 0.0 } else { left };
+        let level: Vec<f64> = (0..PITCHES).map(|k| self.loud(k, moment) * left).collect();
         for (c, bars) in level.chunks(CLOUD).enumerate() {
             // The cloud lingers behind the bars like smoke.
             let k = c * CLOUD;
-            let late = (0..CLOUD).map(|j| self.loud(k + j, t - 0.12)).sum::<f64>() / CLOUD as f64;
+            let late = (0..CLOUD).map(|j| self.loud(k + j, moment - 0.12) * left).sum::<f64>() / CLOUD as f64;
             let v = (bars.iter().sum::<f64>() / CLOUD as f64).max(0.7 * late);
             let middle = way(k as f64 + (CLOUD - 1) as f64 / 2.0);
             halo(canvas, on(middle, radius + 26.0 + 40.0 * v), 50.0 + 80.0 * v, self.cloud, 0.45 * v);

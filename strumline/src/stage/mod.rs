@@ -18,7 +18,7 @@ use crate::video::{Size, picture};
 use anyhow::{Context, Result};
 use bytemuck::{Pod, Zeroable};
 use gpu::{Frame, Gpu, Shader, Texture};
-use layout::{Home, Window, Wish, page, window};
+use layout::{Home, Page, Window, Wish, page, window};
 use plates::{Files, Mix, Plates};
 use std::f64::consts::TAU;
 use survey::{Colours, Survey, gain};
@@ -75,22 +75,34 @@ pub struct Stage {
     plates: Option<Plates>,
     rules: Rules,
     home: Home,
-    wish: Wish,
+    /// The plane that lit the pictures, in units. Drawn scenes have none.
+    plane: Option<[f64; 4]>,
     end: f64,
     size: Size,
     grain: f32,
-    /// What lights the scene. Today always one.
+    /// What lights the scene when the stage is a film of its own.
     figures: Vec<Actor>,
 }
 
 /// A figure, and what the pass before drawing found out about it.
-struct Actor {
+pub struct Actor {
     figure: Box<dyn Scene>,
+    /// Where the user wants it.
+    wish: Wish,
     survey: Survey,
     /// What its light is multiplied with, so that the scene is as bright as it should be.
     gain: f32,
     /// How wide its soft edges are, across and down, as a part of the page.
     soft: [f32; 2],
+}
+
+/// A figure as it is in one picture.
+pub struct Role<'a> {
+    pub actor: &'a Actor,
+    /// Seconds into its own song.
+    pub inside: f64,
+    /// How much of it is seen, from 0 to 1.
+    pub strength: f64,
 }
 
 /// What makes a scene look as it does, apart from its shader.
@@ -165,6 +177,7 @@ struct Placing {
     page: [f32; 4],
     bounds: [f32; 4],
     soft: [f32; 4],
+    strength: [f32; 4],
 }
 
 #[repr(C)]
@@ -234,6 +247,16 @@ impl Tools {
 impl Stage {
     /// Makes `figure` ready to be drawn in a scene, until `end` and at `size`.
     pub fn new(place: Place, figure: Box<dyn Scene>, end: f64, size: Size, wish: Wish) -> Result<Stage> {
+        let mut stage = Stage::empty(place, end, size)?;
+        let actor = stage.actor(figure, end, 0.0, &wish);
+        stage.figures.push(actor);
+        // One picture to try, because a picture needs more than the scene does.
+        stage.gpu.careful(|| stage.draw(&stage.own(0.0), 0.0, size)).flatten().with_context(|| too_large(size))?;
+        Ok(stage)
+    }
+
+    /// A scene without a figure yet, for a video that lasts until `end`.
+    pub fn empty(place: Place, end: f64, size: Size) -> Result<Stage> {
         let (scenery, rules, prepare): (_, _, Prepare) = match place {
             Place::Hall => (Scenery::Built(hall::FILES), hall::RULES, prepare::<hall::Hall>),
             Place::Forest => (Scenery::Built(forest::FILES), forest::RULES, prepare::<forest::Forest>),
@@ -252,27 +275,56 @@ impl Stage {
         };
         let window = window(&home, size);
         let site = Site { window, size, horizon };
-        let place = page(&home, &wish, &window, size).in_units(&window);
         // Asked first, so that nobody waits for a survey that is of no use.
         let gpu = Gpu::new()?;
-        let survey = Survey::of(&*figure, end, &place, plane);
-        let moved = wish.size != 1.0 || wish.x.is_some() || wish.y.is_some();
         let made = gpu.careful(|| {
             let tools = Tools::new(&gpu);
             let plates = files.map(|files| Plates::new(&gpu, &tools, &files, &window, size)).transpose()?;
             anyhow::Ok((tools, plates, prepare(&gpu, &site)?))
         });
-        let too_large =
-            || format!("The graphics chip of this Mac cannot make pictures of {} x {}. Choose a smaller size.", size.width, size.height);
-        let (tools, plates, backdrop) = made.with_context(too_large)??;
-        let gain = plates
-            .as_ref()
-            .map_or(0.0, |plates| gain(rules.light, plates.top(&survey.bright).max(plates.top(&survey.brightest) / BRIGHTEST)));
-        let actor = Actor { gain, soft: soft_edges(&rules, &survey, moved), figure, survey };
-        let stage = Stage { gpu, tools, backdrop, plates, rules, home, wish, end, size, grain: GRAIN, figures: vec![actor] };
-        // One picture to try, because a picture needs more than the scene does.
-        stage.gpu.careful(|| stage.draw(0.0, size)).flatten().with_context(too_large)?;
+        let (tools, plates, backdrop) = made.with_context(|| too_large(size))??;
+        let stage = Stage { gpu, tools, backdrop, plates, rules, home, plane, end, size, grain: GRAIN, figures: vec![] };
+        stage.gpu.careful(|| stage.draw(&[], 0.0, size)).flatten().with_context(|| too_large(size))?;
         Ok(stage)
+    }
+
+    /// Looks at a figure from `margin` seconds before its song until `margin` after it.
+    pub fn actor(&self, figure: Box<dyn Scene>, end: f64, margin: f64, wish: &Wish) -> Actor {
+        let window = window(&self.home, self.size);
+        let place = page(&self.home, wish, &window, self.size).in_units(&window);
+        let survey = Survey::around(&*figure, end, margin, &place, self.plane);
+        let moved = wish.size != 1.0 || wish.x.is_some() || wish.y.is_some();
+        let gain = self
+            .plates
+            .as_ref()
+            .map_or(0.0, |plates| gain(self.rules.light, plates.top(&survey.bright).max(plates.top(&survey.brightest) / BRIGHTEST)));
+        let soft = soft_edges(&self.rules, &survey, moved);
+        Actor { gain, soft, wish: Wish { size: wish.size, x: wish.x, y: wish.y }, figure, survey }
+    }
+
+    /// The picture of the scene at the moment `t` of the video, lit by these figures.
+    pub fn with(&self, roles: &[Role], t: f64, size: Size) -> Vec<u8> {
+        self.draw(roles, t, size).expect("the graphics chip stopped")
+    }
+
+    /// The figures that the stage was made with, at a moment.
+    fn own(&self, t: f64) -> Vec<Role<'_>> {
+        self.figures.iter().map(|actor| Role { actor, inside: t, strength: 1.0 }).collect()
+    }
+
+    /// Where the figures stand: between their own places, the nearer to one the more of it is seen. So they stand together,
+    /// and move smoothly from one place to the next.
+    fn shared_page(&self, roles: &[Role], window: &Window, size: Size) -> Page {
+        let of = |wish: &Wish| page(&self.home, wish, window, size);
+        match roles {
+            [] => of(&Wish::default()),
+            [one] => of(&one.actor.wish),
+            _ => {
+                let all: f64 = roles.iter().map(|r| r.strength).sum();
+                let mean = |part: fn(&Page) -> f64| roles.iter().map(|r| r.strength * part(&of(&r.actor.wish))).sum::<f64>() / all;
+                Page { x: mean(|p| p.x), y: mean(|p| p.y), width: mean(|p| p.width) }
+            }
+        }
     }
 
     /// For comparing pictures.
@@ -284,6 +336,10 @@ impl Stage {
         let far = if self.end <= BREATH / 2.0 { t / self.end } else { (1.0 - (TAU * t / BREATH).cos()) / 2.0 };
         1.0 + PUSH * far
     }
+}
+
+fn too_large(size: Size) -> String {
+    format!("The graphics chip of this Mac cannot make pictures of {} x {}. Choose a smaller size.", size.width, size.height)
 }
 
 /// A figure that is cut at the edges of its page gets soft edges there.
@@ -300,7 +356,7 @@ fn soft_edges(rules: &Rules, survey: &Survey, moved: bool) -> [f32; 2] {
 
 impl Film for Stage {
     fn picture(&self, t: f64, size: Size) -> Vec<u8> {
-        self.draw(t, size).expect("the graphics chip stopped")
+        self.with(&self.own(t), t, size)
     }
 
     fn has_grain(&self) -> bool {
@@ -309,12 +365,12 @@ impl Film for Stage {
 }
 
 impl Stage {
-    fn draw(&self, t: f64, size: Size) -> Option<Vec<u8>> {
+    fn draw(&self, roles: &[Role], t: f64, size: Size) -> Option<Vec<u8>> {
         let (w, h) = (size.width as u32, size.height as u32);
         // The light pictures were cut for one shape of frame.
         debug_assert!((self.size.width * size.height - self.size.height * size.width).abs() <= self.size.width.max(self.size.height) * 2);
         let window = window(&self.home, size);
-        let page = page(&self.home, &self.wish, &window, size);
+        let page = self.shared_page(roles, &window, size);
         let view = View {
             left: window.left as f32,
             top: window.top as f32,
@@ -327,16 +383,21 @@ impl Stage {
         // The figures are drawn before the graphics chip is asked for anything.
         let drawn = page.width.ceil().clamp(DRAWN, DRAWN_MOST) as i32;
         let drawn = Size { width: drawn, height: (drawn as f64 * 16.0 / 9.0).ceil() as i32, fps: size.fps };
-        let figures: Vec<(&Actor, Vec<u8>, Colours)> =
-            self.figures.iter().map(|actor| (actor, picture(&*actor.figure, t, drawn), actor.survey.colours(t))).collect();
+        let figures: Vec<(&Role, Vec<u8>, Colours)> = roles
+            .iter()
+            .map(|role| (role, picture(&*role.actor.figure, role.inside, drawn), role.actor.survey.colours(role.inside)))
+            .collect();
 
         self.gpu.try_frame(size, |frame| {
             let maps = self.plates.as_ref().map_or(&self.tools.clear, |plates| &plates.maps);
             let in_units = page.in_units(&window);
-            let mut figure = self.tools.dark.clone();
+            // The scene takes its own size from the figure, so without one it needs an empty picture.
+            let mut figure =
+                if figures.is_empty() { frame.upload(w, h, &vec![0; w as usize * h as usize * 4]) } else { self.tools.dark.clone() };
             let mut mix = Mix { faint: [self.rules.faint[0], self.rules.faint[1], self.rules.faint[2], 0.0], colours: Zeroable::zeroed() };
-            for (actor, pixels, colours) in &figures {
-                mix.add(colours, actor.gain);
+            for (role, pixels, colours) in &figures {
+                let actor = role.actor;
+                mix.add(colours, actor.gain * role.strength as f32);
                 let raw = frame.upload(drawn.width as u32, drawn.height as u32, pixels);
                 let placed = frame.texture(w, h);
                 let numbers = Placing {
@@ -351,6 +412,7 @@ impl Stage {
                     ]
                     .map(|v| v as f32),
                     soft: [actor.soft[0], actor.soft[0], actor.soft[1], actor.soft[1]],
+                    strength: [role.strength as f32; 4],
                 };
                 frame.run(&self.tools.place, &numbers, &[&raw, maps, &figure], &placed);
                 figure = placed;

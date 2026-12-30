@@ -7,6 +7,8 @@ struct Numbers {
     bounds: vec4f,
     // How wide the soft edges are there.
     soft: vec4f,
+    // How much of the figure is seen, from 0 to 1.
+    strength: vec4f,
 }
 @group(0) @binding(0) var<uniform> n: Numbers;
 @group(0) @binding(1) var figure: texture_2d<f32>;
@@ -23,7 +25,7 @@ fn fade(from_edge: f32, soft: f32) -> f32 {
 fn light(at: vec2i, size: vec2i) -> vec3f {
     if (any(at < vec2i(0)) || any(at >= size)) { return vec3f(0); }
     let p = vec2f(at) / vec2f(size - 1);
-    let edge = fade(p.x - n.bounds.x, n.soft.x) * fade(n.bounds.y - p.x, n.soft.y) * fade(p.y - n.bounds.z, n.soft.z) * fade(n.bounds.w - p.y, n.soft.w);
+    let edge = n.strength.x * fade(p.x - n.bounds.x, n.soft.x) * fade(n.bounds.y - p.x, n.soft.y) * fade(p.y - n.bounds.z, n.soft.z) * fade(n.bounds.w - p.y, n.soft.w);
     return pow(textureLoad(figure, at, 0).rgb, vec3f(2.2)) * edge;
 }
 

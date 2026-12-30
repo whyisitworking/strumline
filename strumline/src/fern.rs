@@ -1,5 +1,5 @@
 //! A light circles without end. Each strong strum leaves a curl behind it that unrolls and drifts outward.
-use crate::draw::{CENTRE, Page, Pulse, SHORT, Scene, darkness, ease, halo, mix, neon, point, recent};
+use crate::draw::{CENTRE, FALL, Page, Pulse, SHORT, Scene, darkness, ease, halo, mix, neon, point, recent};
 use crate::look::Look;
 use crate::strums::Strum;
 use crate::timing::Timing;
@@ -60,7 +60,10 @@ impl Scene for Fern {
     fn draw(&self, canvas: &Canvas, t: f64) {
         darkness(canvas);
         self.page.enter(canvas, SHORT);
-        let ahead = self.pulse.way(t) * SPEED;
+        // After the song the light does not stop dead: it slows down as the glow dies away.
+        let (heard, left) = self.pulse.heard(t);
+        let coast = (self.pulse.way(heard) - self.pulse.way(heard - 0.05)) / 0.05 * FALL * (1.0 - left);
+        let ahead = (self.pulse.way(heard) + coast) * SPEED;
         // A place on the spiral, by how many radians it lies behind the light.
         let behind = |q: f64| {
             // Each strum is a wave that runs outward along the spiral.

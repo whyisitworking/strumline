@@ -86,7 +86,8 @@ impl Scene for Circles {
         halo(canvas, CENTRE, 40.0 + 60.0 * beat, self.light, 0.05 + 0.5 * beat);
         // Points at fixed moments in the song, so the finished curve holds perfectly still behind the light.
         let gap = self.flower * 0.98 / TRAIL as f64;
-        let newest = (t / gap) as usize;
+        // After the song the flower stays whole.
+        let newest = (self.pulse.heard(t).0 / gap) as usize;
         for b in 0..PIECES {
             let Some(to) = newest.checked_sub(b * TRAIL / PIECES).filter(|n| *n > 0) else { break };
             let from = to.saturating_sub(TRAIL / PIECES);

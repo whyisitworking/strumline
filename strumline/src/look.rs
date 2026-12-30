@@ -87,6 +87,12 @@ impl Look {
     }
 }
 
+/// Where a colour lies on the colour wheel, in degrees from 0 to 360, in OKLab.
+pub fn hue(code: u32) -> f64 {
+    let [_, a, b] = lab(draw::colour(code, 0.0));
+    b.atan2(a).to_degrees().rem_euclid(360.0)
+}
+
 /// How light a colour looks, from 0 to 1.
 pub fn lightness(colour: Color4f) -> f64 {
     lab(colour)[0]

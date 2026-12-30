@@ -40,7 +40,7 @@ pub struct Timing {
 }
 
 /// FNV-1a over the whole file.
-fn fingerprint(path: &Path) -> Result<String> {
+pub fn fingerprint(path: &Path) -> Result<String> {
     let bytes = std::fs::read(path).with_context(|| format!("There is no file at {}", path.display()))?;
     let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x100_0000_01b3));
     Ok(format!("{hash:016x}"))

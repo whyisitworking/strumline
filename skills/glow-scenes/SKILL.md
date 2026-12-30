@@ -49,6 +49,22 @@ Each has a picture in `scenes/<name>/sample.jpg`. **They are finished: use them 
 5. Read the last lines. Flicker must be at most 2%. If it is more, tell the user and give the time it names.
 6. Give the user the video to judge. Do not upload or commit songs and videos unless the user asks. Posting a song needs the rights to it.
 
+## Several songs in one video
+
+`strumline` does this alone, without `compose`:
+
+```bash
+strumline scene=lake "Song A.wav" visual=ring colour=ember "Song B.wav" "Song C.wav" --check
+```
+
+1. Run it with `--check` first and show the user the table of times, figures and colours. `auto`, or no setting, picks figures and colours that differ between neighbours.
+2. Run it without `--check`, in the background. It saves `<folder>-lake.mp4` and `<folder>.playlist` next to the songs.
+3. To change something, edit the `.playlist` file and run `strumline "<folder>.playlist" --force`. Only what changed is drawn again. A stopped run continues with the same command.
+
+Settings before the first song are for all songs, others for the song before them. `join=6` sets the seconds of change into a song (1 to 10), `part=0:20-end` uses a part, `out=FILE` names the video. `width=1920 height=1080` before the first song sets the size, also on black, where the normal size is 1080 x 1920.
+
+If the command and the `.playlist` file disagree, `strumline` stops. `--force` then starts the file afresh and keeps the old one as `.playlist.bak` (then `.bak2`, and so on): ask the user first, because the file may hold their changes.
+
 ## Good to know
 
 - Tall figures that are cut at the sides (fern, unfurl, one-line) get soft edges automatically, except in the hall, where the window frame hides the cut.

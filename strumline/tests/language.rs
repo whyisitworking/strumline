@@ -4,8 +4,9 @@ use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use strumline::audio::Part;
 use strumline::audio::encode_m4a;
-use strumline::language::{Colour, Group, Item, arrange, colour, item, nearest, number};
+use strumline::language::{Colour, Group, Item, SETTINGS, WHOLE, arrange, colour, item, nearest, number, part};
 
 fn items(all: &[&str]) -> Vec<OsString> {
     all.iter().map(OsString::from).collect()
@@ -151,6 +152,18 @@ fn tool(dir: &Path, args: &[&str]) -> (bool, String) {
     (out.status.success(), String::from_utf8(out.stderr).unwrap().trim().to_owned())
 }
 
+/// In place of a message: every setting is accepted, and the run goes on to listen to a file that is not sound.
+const ALL_RIGHT: &str = "Could not read any sound from ";
+
+fn check_said(said: &str, says: &str, args: &[&str]) {
+    if says == ALL_RIGHT {
+        // Which file, and why, ffmpeg says.
+        assert!(said.starts_with(&format!("Error: {ALL_RIGHT}")), "{args:?}: {said}");
+    } else {
+        assert_eq!(said, format!("Error: {says}"), "{args:?}");
+    }
+}
+
 fn videos(dir: &Path) -> Vec<String> {
     let mut all: Vec<_> = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
     all.retain(|f| f.ends_with(".mp4"));
@@ -224,20 +237,20 @@ fn mistakes_are_explained_before_anything_is_drawn() {
         ),
         (&["height=1080", "song.mp3"], "width and height go together. For example: width=1920 height=1080".into()),
         (&["fps=60", "song.mp3", "--draft"], "--draft is always 30 pictures a second. Leave out fps=60 or --draft.".into()),
-        (&["song.mp3", "two.mp3"], "Playlists are not ready yet. Give one song.".into()),
+        (&["song.mp3", "two.mp3"], ALL_RIGHT.into()),
         (&["song.mp3", "--visual", "ring", "colour=ember"], with("\"song.mp3\" visual=ring colour=ember")),
         (&["colour=rose", "song.mp3", "colour=ember", "--visual", "one-line"], with("\"song.mp3\" visual=one-line colour=ember")),
         (&["a \"$b\".mp3", "--visual", "ring", "colour=ember"], with(r#""a \"\$b\".mp3" visual=ring colour=ember"#)),
         (&["song.mp3", "--visual", "curl", "visual=ring"], not_both.into()),
         (&["song.mp3", "--colour", "120", "visual=ring"], not_both.into()),
         (&["song.mp3", "--colour", "0", "visual=ring"], not_both.into()),
-        (&["song.mp3", "--from", "0:01", "visual=ring"], not_both.into()),
-        (&["song.mp3", "--to", "0:05", "--visual", "ring", "colour=ember"], not_both.into()),
-        (&["song.mp3", "--strums-from", "two.mp3", "visual=ring"], not_both.into()),
+        (&["song.mp3", "--from", "0:01", "visual=ring"], with("\"song.mp3\" visual=ring part=0:01-end")),
+        (&["song.mp3", "--to", "0:05", "--visual", "ring", "colour=ember"], with("\"song.mp3\" visual=ring colour=ember part=0:00-0:05")),
+        (&["song.mp3", "--strums-from", "two.mp3", "visual=ring"], with("\"song.mp3\" visual=ring strums=two.mp3")),
     ] {
         let (worked, said) = tool(&dir, args);
         assert!(!worked, "{args:?}");
-        assert_eq!(said, format!("Error: {says}"), "{args:?}");
+        check_said(&said, &says, args);
     }
     let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|f| f.unwrap().file_name()).collect();
     left.sort();
@@ -347,4 +360,199 @@ fn every_colour_gets_its_own_video() {
     assert!(worked, "{said}");
     assert_eq!(videos(&dir).len(), 4);
     assert_eq!(videos(&dir)[0], "my song é-0m01-end-circles-colour-120-draft.mp4");
+}
+
+#[test]
+fn the_settings_stand_in_one_order() {
+    let all = ["visual", "colour", "scene", "size", "x", "y", "join", "part", "strums", "fps", "width", "height", "out"];
+    assert_eq!(SETTINGS, all);
+    assert_eq!(WHOLE, ["fps", "width", "height", "out"]);
+}
+
+#[test]
+fn a_join_is_from_1_to_10_seconds() {
+    for (text, value) in [("1", 1.0), ("4", 4.0), ("2.5", 2.5), ("10", 10.0)] {
+        assert_eq!(number("join", text).unwrap(), value, "{text}");
+    }
+    let write = "Write a number from 1 to 10, for example join=4";
+    let said = |value: &str| number("join", value).unwrap_err().to_string();
+    assert_eq!(said("0.9"), format!("join=0.9 cannot be used. {write}"));
+    assert_eq!(said("10.1"), format!("join=10.1 cannot be used. {write}"));
+    assert_eq!(said("4s"), format!("join=4s cannot be read. {write}"));
+}
+
+#[test]
+fn a_part_has_one_way_to_be_written() {
+    for (text, from, to) in [
+        ("0:00-end", 0.0, None),
+        ("0:20-2:40", 20.0, Some(160.0)),
+        ("0:00-0:00.001", 0.0, Some(0.001)),
+        ("1:05.5-end", 65.5, None),
+        ("59:59-1:00:00", 3599.0, Some(3600.0)),
+        ("1:02:03.25-10:00:00", 3723.25, Some(36000.0)),
+    ] {
+        assert_eq!(part(text).unwrap(), Part { from, to }, "{text}");
+    }
+    let said = |value: &str| part(value).unwrap_err().to_string();
+    assert_eq!(said(""), "part= has no value. Write for example part=0:20-2:40");
+    for wrong in [
+        "20-160",
+        "0:20",
+        "1:5-2:00",
+        "0:61-end",
+        "end-end",
+        "0:20 - 1:00",
+        "0:20-",
+        "-1:00",
+        "0:20-End",
+        "0:20-1:00-2:00",
+        "0:20.-end",
+        "0:.5-end",
+        "+0:20-end",
+        "0:020-end",
+        "1:2:00-end",
+        "1:60:00-end",
+        "1:00:00:00-end",
+    ] {
+        assert_eq!(
+            said(wrong),
+            format!(
+                "part={wrong} cannot be read. Write the start and the end as m:ss or h:mm:ss, joined with -, for example part=0:20-2:40 or part=0:20-end"
+            ),
+        );
+    }
+    for wrong in ["2:00-1:00", "1:00-1:00", "0:00-0:00"] {
+        assert_eq!(said(wrong), format!("part={wrong} cannot be used. The end has to be later than the start, for example part=0:20-2:40"));
+    }
+    // Readable, but there is a shorter way to write it.
+    for (wrong, right) in [
+        ("00:20-end", "0:20-end"),
+        ("0:20-05:00.5", "0:20-5:00.5"),
+        ("75:00-end", "1:15:00-end"),
+        ("0:00:20-end", "0:20-end"),
+        ("0:20-01:00:00", "0:20-1:00:00"),
+    ] {
+        assert_eq!(said(wrong), format!("part={wrong} cannot be used. Write part={right}"));
+    }
+}
+
+#[test]
+fn new_settings_are_checked_before_anything_is_drawn() {
+    let dir = folder("settings");
+    for name in ["song.mp3", "two.mp3", "my track.mp3", "old.mp4", "song.mp4"] {
+        std::fs::write(dir.join(name), "not sound").unwrap();
+    }
+    std::fs::create_dir(dir.join("folder.mp4")).unwrap();
+    let not_both = "Use either options such as --visual or settings such as visual=ring, not both.";
+    let with = |line: &str| format!("{not_both} With settings: strumline {line}");
+    let first = "join is the change into a song, and nothing comes before the first one. Put it after a later song, or before all songs.";
+    let alone = "join is the change into a song, and one song has nothing to join. Leave out join=4";
+    let each = "A scene for each song is not ready yet. Put scene= before the first song.";
+    let there = |name: &str| format!("{name} is already there. Add --force to replace it, or choose another name.");
+    let is_song =
+        |name: &str| format!("out={name} cannot be used, because it is one of the songs. Choose another name, such as out=video.mp4");
+    let no_track =
+        |name: &str| format!("There is no file called {name}. Write strums= with a separate track of the same song, or leave it out.");
+    let whole = |name: &str| format!("{name} is for the whole video, so it goes before the first song.");
+    let older = "Options such as --visual are for one song. With several songs, write settings such as visual=ring after a song.";
+    for (args, says) in [
+        (
+            &["song.mp3", "zzzz=1"][..],
+            "There is no setting called zzzz. There are visual, colour, scene, size, x, y, join, part, strums, fps, width, height, out.".to_owned(),
+        ),
+        (&["join=4", "song.mp3"], alone.into()),
+        (&["song.mp3", "join=4"], alone.into()),
+        (&["song.mp3", "join=4", "two.mp3"], first.into()),
+        (&["join=1", "song.mp3", "join=4", "two.mp3"], first.into()),
+        (&["song.mp3", "two.mp3", "join=1"], ALL_RIGHT.into()),
+        (&["song.mp3", "two.mp3", "join=10"], ALL_RIGHT.into()),
+        (&["join=4", "song.mp3", "two.mp3"], ALL_RIGHT.into()),
+        (&["song.mp3", "two.mp3", "join=11"], "join=11 cannot be used. Write a number from 1 to 10, for example join=4".into()),
+        (&["song.mp3", "part=2:00-1:00"], "part=2:00-1:00 cannot be used. The end has to be later than the start, for example part=0:20-2:40".into()),
+        (&["song.mp3", "strums=gone.mp3"], no_track("gone.mp3")),
+        (&["song.mp3", "strums=folder.mp4"], no_track("folder.mp4")),
+        (&["song.mp3", "two.mp3", "strums=gone.mp3"], no_track("gone.mp3")),
+        (&["out=a.mov", "song.mp3"], "out=a.mov cannot be used. Write the name of a video that ends in .mp4, for example out=video.mp4".into()),
+        (&["out=a.MP4", "song.mp3"], "out=a.MP4 cannot be used. Write the name of a video that ends in .mp4, for example out=video.mp4".into()),
+        (&["out=.mp4", "song.mp3"], "out=.mp4 cannot be used. Write the name of a video that ends in .mp4, for example out=video.mp4".into()),
+        (&["out=no/a.mp4", "song.mp3"], "out=no/a.mp4 cannot be used. There is no folder called no. Make it first, or choose another name.".into()),
+        (&["out=folder.mp4", "--force", "song.mp3"], "out=folder.mp4 cannot be used, because it is a folder. Choose another name, such as out=video.mp4".into()),
+        (&["out=old.mp4", "song.mp3"], there("old.mp4")),
+        (&["out=old.mp4", "song.mp3", "two.mp3"], there(&std::path::absolute(dir.join("old.mp4")).unwrap().display().to_string())),
+        (&["out=old.mp4", "--force", "song.mp3", "two.mp3"], ALL_RIGHT.into()),
+        (&["out=song.mp4", "--force", "song.mp4"], is_song("song.mp4")),
+        (&["out=./song.mp4", "song.mp3", "song.mp4"], is_song("./song.mp4")),
+        (
+            &["out=old.mp4", "--force", "song.mp3", "strums=old.mp4"],
+            "out=old.mp4 cannot be used, because it is a strums track. Choose another name, such as out=video.mp4".into(),
+        ),
+        (&["song.mp3", "out=a.mp4"], "out is for the whole video, so it goes before the song: strumline out=a.mp4 \"song.mp3\"".into()),
+        (
+            &["song.mp3", "out=my video.mp4", "part=0:01-end", "strums=my track.mp3"],
+            "out is for the whole video, so it goes before the song: strumline out=\"my video.mp4\" \"song.mp3\" part=0:01-end strums=\"my track.mp3\"".into(),
+        ),
+        (&["song.mp3", "fps=30", "two.mp3"], whole("fps")),
+        (&["song.mp3", "two.mp3", "out=a.mp4"], whole("out")),
+        (&["song.mp3", "scene=lake", "two.mp3"], each.into()),
+        (&["scene=lake", "song.mp3", "two.mp3", "scene=hall"], each.into()),
+        (&["scene=lake", "song.mp3", "two.mp3", "scene=none"], each.into()),
+        (&["scene=lake", "song.mp3", "two.mp3", "scene=lake"], ALL_RIGHT.into()),
+        (&["song.mp3", "scene=none", "two.mp3"], ALL_RIGHT.into()),
+        (&["song.mp3", "two.mp3", "size=2"], "size needs a scene. For example, write scene=lake before the first song.".into()),
+        (&["x=0.5", "song.mp3", "two.mp3"], "x needs a scene. For example, write scene=lake before the first song.".into()),
+        (&["song.mp3", "two.mp3", "--preview"], "--preview is for one song. Leave it out, or give one song.".into()),
+        (&["song.mp3", "two.mp3", "--still", "0:01"], "--still is for one song. Leave it out, or give one song.".into()),
+        (&["song.mp3", "two.mp3", "--visual", "ring"], older.into()),
+        (&["song.mp3", "two.mp3", "--colour", "90"], older.into()),
+        (&["song.mp3", "two.mp3", "--from", "0:01"], older.into()),
+        (&["song.mp3", "two.mp3", "--to", "0:01"], older.into()),
+        (&["song.mp3", "two.mp3", "--strums-from", "song.mp3"], older.into()),
+        (&["song.mp3", "nothing.mp3"], "There is no file called nothing.mp3.".into()),
+        (&["song.mp3", "--from", "1:05.3", "--to", "62:03", "scene=lake"], with("\"song.mp3\" scene=lake part=1:05.3-1:02:03")),
+        (&["song.mp3", "--from", "0:01", "part=0:02-end"], not_both.into()),
+        (&["song.mp3", "--strums-from", "two.mp3", "strums=two.mp3"], not_both.into()),
+        (&["song.mp3", "--from", "0:05", "--to", "0:01", "visual=ring"], not_both.into()),
+        (&["song.mp3", "--from", "0:01", "--colour", "9", "visual=ring"], not_both.into()),
+    ] {
+        let (worked, said) = tool(&dir, args);
+        assert!(!worked, "{args:?}");
+        check_said(&said, &says, args);
+    }
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 6);
+    assert_eq!(std::fs::read(dir.join("old.mp4")).unwrap(), b"not sound");
+}
+
+#[test]
+fn part_and_strums_do_what_the_options_do() {
+    let dir = folder("parts-as-settings");
+    let times: Vec<f64> = (0..22).map(|i| 0.3 + i as f64 * 0.25).collect();
+    for name in ["song.m4a", "lead.m4a"] {
+        encode_m4a(&plucks(&times, 6.0), RATE as u32, 1, &dir.join(name)).unwrap();
+    }
+    let good = |args: &[&str]| {
+        let (worked, said) = tool(&dir, args);
+        assert!(worked, "{args:?}: {said}");
+    };
+    let name = "song-0m01-0m05+lead-ring-0m02.png";
+    let read = || std::fs::read(dir.join(name)).unwrap();
+    good(&["song.m4a", "--from", "0:01", "--to", "0:05", "--strums-from", "lead.m4a", "--still", "0:02"]);
+    let by_options = read();
+    std::fs::remove_file(dir.join(name)).unwrap();
+    good(&["song.m4a", "part=0:01-0:05", "strums=lead.m4a", "--still", "0:02"]);
+    assert!(read() == by_options, "the pictures differ");
+    // Every normal value can be written out, and changes no name.
+    good(&["out=", "song.m4a", "part=0:00-end", "strums=", "visual=auto", "colour=auto", "--still", "0:02"]);
+    assert!(dir.join("song-ring-0m02.png").exists());
+    // `out` names the video, and only --force replaces one.
+    std::fs::create_dir(dir.join("made")).unwrap();
+    let args = ["out=made/my video.mp4", "song.m4a", "--draft"];
+    good(&args);
+    assert_eq!(videos(&dir.join("made")), ["my video.mp4"]);
+    assert!(videos(&dir).is_empty());
+    assert!(!tool(&dir, &args).0);
+    good(&["out=made/my video.mp4", "song.m4a", "--draft", "--force"]);
+    // Without `out`, one song replaces its video.
+    good(&["song.m4a", "--draft"]);
+    good(&["song.m4a", "--draft"]);
+    assert_eq!(videos(&dir), ["song-ring-draft.mp4"]);
 }

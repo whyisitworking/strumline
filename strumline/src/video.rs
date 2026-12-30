@@ -7,6 +7,7 @@ use anyhow::{Context, Result, bail};
 use skia_safe::{AlphaType, ColorType, ImageInfo, surfaces};
 use std::fs::File;
 use std::io::{Error, Read, Write};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -58,6 +59,15 @@ pub fn workers() -> usize {
 
 static STOPPED: AtomicBool = AtomicBool::new(false);
 
+/// From now on Ctrl-C ends the drawing instead of the program.
+pub fn catch_stop() {
+    let _ = ctrlc::set_handler(|| STOPPED.store(true, Relaxed)); // it is already set
+}
+
+pub fn stopped() -> bool {
+    STOPPED.load(Relaxed)
+}
+
 /// Files that must not stay behind, whatever happens.
 struct Leftovers<'a>(&'a [PathBuf]);
 
@@ -87,32 +97,59 @@ pub fn save(
         bail!("{} is already being made", out.display());
     }
     // Ctrl-C ends the save instead of the program, so that nothing half-finished is left.
-    let _ = ctrlc::set_handler(|| STOPPED.store(true, Relaxed));
+    catch_stop();
     let files = [pictures, samples];
     let _leftovers = Leftovers(&files);
     lock.set_len(0).with_context(said)?;
     let sound = &sound[..sound.len().min((end * SOUND_RATE as f64).round() as usize * 2)];
     lock.write_all(&sound.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>()).with_context(said)?;
-    let flicker = write(film, end, size, &files[0], &files[1], progress).with_context(said)?;
+    let frames = 0..(end * size.fps as f64).ceil() as usize;
+    let flicker = write(film, frames, size, &files[0], Some(&files[1]), progress).with_context(said)?;
     std::fs::rename(&files[0], out).with_context(said)?;
     Ok(flicker)
 }
 
-fn write(
+/// Draws some frames without sound. Frame i is the moment i / fps of the film.
+/// It writes straight to `out`, which stays half made when something goes wrong.
+pub fn draw_pictures(
     film: &(impl Film + ?Sized),
-    end: f64,
+    frames: Range<usize>,
     size: Size,
     out: &Path,
-    samples: &Path,
     progress: impl Fn(usize, usize),
 ) -> Result<Flicker> {
+    let drawn = write(film, frames, size, out, None, progress);
+    // Ctrl-C also reaches ffmpeg, which may be the first to complain.
+    if drawn.is_err() && stopped() {
+        bail!("stopped");
+    }
+    drawn.with_context(|| format!("Could not write {}", out.display()))
+}
+
+fn write(
+    film: &(impl Film + ?Sized),
+    frames: Range<usize>,
+    size: Size,
+    out: &Path,
+    samples: Option<&Path>,
+    progress: impl Fn(usize, usize),
+) -> Result<Flicker> {
+    let mut command = Command::new("ffmpeg");
+    command.args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr0"]).args([
+        "-s",
+        &format!("{}x{}", size.width, size.height),
+        "-r",
+        &size.fps.to_string(),
+        "-i",
+        "-",
+    ]);
+    if let Some(samples) = samples {
+        command.args(["-f", "f32le", "-ar", &SOUND_RATE.to_string(), "-ac", "2", "-i"]).arg(file_url(samples));
+        command.args(["-map", "0:v", "-map", "1:a"]);
+    }
     let mut child = start(
-        Command::new("ffmpeg")
-            .args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr0"])
-            .args(["-s", &format!("{}x{}", size.width, size.height), "-r", &size.fps.to_string(), "-i", "-"])
-            .args(["-f", "f32le", "-ar", &SOUND_RATE.to_string(), "-ac", "2", "-i"])
-            .arg(file_url(samples))
-            .args(["-map", "0:v", "-map", "1:a", "-vf", "scale=in_range=pc:out_range=tv:out_color_matrix=bt709,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709"])
+        command
+            .args(["-vf", "scale=in_range=pc:out_range=tv:out_color_matrix=bt709,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709"])
             .args(["-c:v", "libx264", "-preset", "medium"])
             // Without grain, extra bits for the dark parts keep the soft glows free of bands.
             .args(if film.has_grain() { ["-crf", "17", "-aq-mode", "1"] } else { ["-crf", "15", "-aq-mode", "3"] })
@@ -125,7 +162,7 @@ fn write(
     )?;
     let mut pipe = child.stdin.take().expect("stdin was piped");
     let mut errors = child.stderr.take().expect("stderr was piped");
-    let frames = (end * size.fps as f64).ceil() as usize;
+    let (first, frames) = (frames.start, frames.len());
     let workers = workers();
     // Each worker draws every nth frame, and waits when it is two ahead, so frames arrive in order.
     let mut watch = Watch::new(size.fps);
@@ -140,7 +177,7 @@ fn write(
                 let (give, take) = sync_channel(2);
                 let artist = scope.spawn(move || {
                     for i in (w..frames).step_by(workers) {
-                        let picture = film.picture(i as f64 / size.fps as f64, size);
+                        let picture = film.picture((first + i) as f64 / size.fps as f64, size);
                         let light = squares(&picture, size);
                         if give.send((picture, light)).is_err() {
                             return; // ffmpeg stopped

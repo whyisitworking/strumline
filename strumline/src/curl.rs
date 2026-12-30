@@ -89,7 +89,8 @@ impl Curl {
         // The camera is worked out ahead: it keeps the long side upright and the size steady.
         let (mut lies, mut sizes, mut before) = (vec![], vec![], 0.0f64);
         for i in 0..(end * CAMERA_RATE).ceil() as usize + 2 {
-            let p = curl.shape(i as f64 / CAMERA_RATE);
+            // The camera looks a little past the end, and must not change with what rests there.
+            let p = curl.shape(i as f64 / CAMERA_RATE, Pulse::sway_in_song);
             let sum = |f: &dyn Fn(f64, f64) -> f64| p.iter().map(|p| f(p[0], p[1])).sum::<f64>();
             let lie = 0.5 * sum(&|x, y| 2.0 * x * y).atan2(sum(&|x, y| x * x - y * y));
             before = lie - ((lie - before) / PI).round() * PI;
@@ -106,10 +107,11 @@ impl Curl {
     }
 
     /// Every corner of the line, around its own middle, in steps.
-    fn shape(&self, t: f64) -> Vec<[f64; 2]> {
+    fn shape(&self, t: f64, sway: fn(&Pulse, f64) -> f64) -> Vec<[f64; 2]> {
         // The larger creases lead and the finer ones follow, so a change ripples down through the line.
-        let turns: [f64; FOLDS] =
-            std::array::from_fn(|j| self.angle((t - j as f64 * 0.28).max(0.0)).to_radians() + 0.05 * self.pulse.sway(t - j as f64 * 0.09));
+        let turns: [f64; FOLDS] = std::array::from_fn(|j| {
+            self.angle((t - j as f64 * 0.28).max(0.0)).to_radians() + 0.05 * sway(&self.pulse, t - j as f64 * 0.09)
+        });
         let (mut points, mut way) = (vec![[0.0, 0.0]], 0.0f64);
         for i in 0..STEPS {
             if i > 0 {
@@ -132,8 +134,11 @@ impl Scene for Curl {
         let (beat, glow) = (self.pulse.beat(t), self.pulse.glow(t));
         let zoom = 165.0 / (self.size)(t).exp() * (1.0 + 0.07 * beat);
         let (sin, cos) = (FRAC_PI_2 - (self.lie)(t) + 0.16 * (t * 0.13).sin()).sin_cos();
-        let p: Vec<[f64; 2]> =
-            self.shape(t).iter().map(|[x, y]| [CENTRE[0] + (x * cos - y * sin) * zoom, CENTRE[1] + (x * sin + y * cos) * zoom]).collect();
+        let p: Vec<[f64; 2]> = self
+            .shape(t, Pulse::sway)
+            .iter()
+            .map(|[x, y]| [CENTRE[0] + (x * cos - y * sin) * zoom, CENTRE[1] + (x * sin + y * cos) * zoom])
+            .collect();
         // Rounded corners: each piece runs from the middle of one step to the middle of the next.
         let half = |i: usize, j: usize| point([(p[i][0] + p[j][0]) / 2.0, (p[i][1] + p[j][1]) / 2.0]);
         let piece = |path: &mut PathBuilder, i: usize, first: bool| {

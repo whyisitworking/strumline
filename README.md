@@ -82,6 +82,41 @@ Choose one with `--scene`. Any figure works in any scene.
 
 You can also [build your own scene](skills/glow-scenes/references/new-scene.md). Updates keep it.
 
+## Several songs in one video
+
+Give the songs in order. Each can have its own figure and colours, and the figures change smoothly from one song to the next in the same scene.
+
+```bash
+cd "Night songs"
+strumline scene=lake "Song A.wav" visual=ring colour=ember "Song B.wav" "Song C.wav" part=0:30-end
+```
+
+This saves `Night songs-lake.mp4` and `Night songs.playlist` next to the songs. Settings before the first song are for all songs, and settings after a song are for that song. A song without a figure or colours gets some that differ from its neighbours'.
+
+The playlist file is plain text, and you can change it:
+
+```
+scene=lake
+
+"Song A.wav"  visual=ring  colour=ember
+"Song B.wav"  visual=fern  colour=moonlight
+"Song C.wav"  visual=curl  colour=moss     part=0:30-end
+```
+
+Then run `strumline "Night songs.playlist" --force`, where `--force` replaces the old video. Only the parts that changed are drawn again. If you stop a run, the same command continues it.
+
+| Setting | What it does |
+|---|---|
+| `join=6` | Seconds of change into this song, from 1 to 10. Normally 4. The sound of the songs does not overlap |
+| `part=0:20-0:50` | Use only this part of the song. `part=0:20-end` goes to its end |
+| `strums=guitar.wav` | Find the strums in a separate track of the same song |
+| `out=evening.mp4` | Where to save the video. Stands before the first song |
+| `width=1920 height=1080` | The size of the video, on black or in a scene. Stands before the first song |
+
+`join`, `part` and `strums` can also stand before the first song. `part`, `strums`, `out`, `width` and `height` work for a single song too. Without a size, videos on black are 1080 × 1920 and those in a scene 1920 × 1080.
+
+Add `--check` to see the times, figures and colours without drawing. Finished pieces are kept in a folder ending in `.parts`, which you can delete at any time.
+
 ## Useful options
 
 `visual=` and `colour=` are settings: they describe the video, and stand after the song. Options start with `--`.
@@ -96,7 +131,7 @@ You can also [build your own scene](skills/glow-scenes/references/new-scene.md).
 | `--size 1.2` | `compose` | Make the figure larger or smaller |
 | `--fps 60` | `compose` | Smoother video; takes about twice as long |
 
-`--from`, `--to`, `--colour` and `--strums-from` cannot be used together with settings yet. With them, choose the figure with `--visual`: `strumline song.mp3 --visual ring --from 0:20 --to 0:50`.
+In `strumline`, `--from`, `--to`, `--colour` and `--strums-from` cannot be used together with settings. Use `part=` and `strums=` instead: `strumline song.mp3 visual=ring part=0:20-0:50`.
 
 `strumline --help` and `compose --help` list the rest. In the preview, space pauses, the left and right arrows jump, and Escape closes.
 
