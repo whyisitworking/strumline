@@ -33,7 +33,7 @@ You need a Mac with [Homebrew](https://brew.sh). The installer uses it to add Ru
 | You get | What it does |
 |---|---|
 | `strumline` | The command that makes the videos |
-| `glow-scenes` | A [Claude Code](https://claude.com/claude-code) skill that runs strumline for you |
+| `strumline` skill | Teaches Claude Code, Codex and other coding agents to make the videos for you |
 
 To update both, run `strumline update`.
 
@@ -47,9 +47,19 @@ strumline song.mp3 visual=ring scene=lake  # save song-ring-lake.mp4
 
 On black, videos are 1080 × 1920, for Shorts and Reels. In a scene they are 1920 × 1080, for YouTube. To choose another size, see [Settings](#settings).
 
-Or ask Claude Code:
+## Use it with a coding agent
+
+The skill comes with the normal install. Ask your agent:
 
 > Make a music video of song.mp3 with the ring in the lake scene.
+
+To add the skill alone:
+
+```bash
+npx skills add whyisitworking/strumline
+```
+
+The skill needs the `strumline` command to make videos.
 
 ## Figures
 
@@ -185,7 +195,7 @@ In a scene, strumline also measures flicker, and tells you if too much of the pi
 ## Uninstall
 
 ```bash
-rm -rf ~/.local/bin/strumline ~/.claude/skills/glow-scenes ~/.cache/strumline ~/.cache/strumline-replaced
+rm -rf ~/.local/bin/strumline ~/.claude/skills/strumline ~/.agents/skills/strumline ~/.cache/strumline ~/.cache/strumline-replaced
 ```
 
 ## Contributing
