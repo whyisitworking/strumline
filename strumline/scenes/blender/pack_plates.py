@@ -13,24 +13,10 @@ sky.png      1 where the camera sees nothing but sky
 depth.png    distance from the camera, 16-bit, logarithmic
 plates.json  where the figure stands in the picture, and the brightness scale of each light picture
 """
-import argparse, glob, json, os, struct, subprocess, zlib
+import argparse, glob, json, os, subprocess
 import cv2, numpy as np
 
 DEPTH_MAX = 1e4
-
-def save_grey16(file, picture):
-    """Writes a 16-bit grey PNG with whichever of the five PNG filters makes it smallest. OpenCV made these files twice as large."""
-    h, w = picture.shape
-    x = np.zeros((h + 1, w * 2 + 2), "i2")  # a row above and a pixel to the left, both 0
-    x[1:, 2:] = picture.astype(">u2").view("u1")
-    left, up, corner, x = x[1:, :-2], x[:-1, 2:], x[:-1, :-2], x[1:, 2:]
-    far = [abs(up - corner), abs(left - corner), abs(left + up - 2 * corner)]  # from the Paeth guess to left, up and corner
-    paeth = np.where((far[0] <= far[1]) & (far[0] <= far[2]), left, np.where(far[1] <= far[2], up, corner))
-    rows = [np.insert((x - guess).astype("u1"), 0, number, axis=1) for number, guess in enumerate([0 * x, left, up, (left + up) // 2, paeth])]
-    data = min((zlib.compress(r.tobytes(), 9) for r in rows), key=len)
-    chunk = lambda name, body: struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
-    head = struct.pack(">IIBBBBB", w, h, 16, 0, 0, 0, 0)
-    with open(file, "wb") as f: f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", data) + chunk(b"IEND", b""))
 
 def main():
     a = argparse.ArgumentParser()
@@ -56,7 +42,7 @@ def main():
     one = lambda n: np.nan_to_num(np.load(f"{a.src}/{n}.npy").astype("f4"), posinf=DEPTH_MAX)[..., 0]
     for n in ("mask", "sky"): cv2.imwrite(f"{a.dst}/{n}.png", (one(n).clip(0, 1) * 255 + .5).astype("u1"))
     d = np.log1p(one("depth").clip(0, DEPTH_MAX)) / np.log1p(DEPTH_MAX)
-    save_grey16(f"{a.dst}/depth.png", (d * 65535 + .5).astype("u2"))
+    cv2.imwrite(f"{a.dst}/depth.png", (d * 65535 + .5).astype("u2"), [cv2.IMWRITE_PNG_COMPRESSION, 9])
     json.dump({**geo, "width": w, "height": h, "scales": scales}, open(f"{a.dst}/plates.json", "w"))
     mb = sum(os.path.getsize(f"{a.dst}/{n}") for n in ("light.mkv", "mask.png", "sky.png", "depth.png")) / 1e6
     print(f"{a.dst}: {mb:.1f} MB")
