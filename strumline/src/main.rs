@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::io::Write;
 use std::path::PathBuf;
@@ -59,6 +59,17 @@ enum Command {
         #[command(flatten)]
         hearing: Hearing,
     },
+    /// Install the newest strumline, compose and glow-scenes skill
+    Update,
+}
+
+const INSTALLER: &str = "https://raw.githubusercontent.com/whyisitworking/strumline/main/install.sh";
+
+fn update() -> Result<()> {
+    let line = format!("set -o pipefail; curl -fsSL {INSTALLER} | bash");
+    let status = std::process::Command::new("/bin/bash").args(["-c", &line]).status()?;
+    ensure!(status.success(), "The update did not finish");
+    Ok(())
 }
 
 #[derive(Args)]
@@ -100,6 +111,9 @@ fn sound(song: &PathBuf, part: &Part, rate: u32) -> Result<Vec<f32>> {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    if let Some(Command::Update) = cli.command {
+        return update();
+    }
     if let Some(Command::Listen { song, hearing }) = cli.command {
         let (part, timing) = hear(&song, &hearing)?;
         let mut sound = sound(&song, &part, SOUND_RATE)?;

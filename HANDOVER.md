@@ -1,6 +1,6 @@
 # Handover: song to glowing-line video
 
-Folder: /Users/suhel/Documents/Projects/strumline-videos, a private repository on GitHub. Songs and videos are ignored by git and exist only on this Mac, so a fresh clone cannot run the tests that need `fractals3/track.mp3`. The old copy in the Claude scratch folder is no longer used.
+Folder: /Users/suhel/Documents/Projects/strumline-videos, public on GitHub as https://github.com/whyisitworking/strumline (MIT). Songs and videos are ignored by git and exist only on this Mac, so a fresh clone cannot run the tests that need `fractals3/track.mp3`. The old copy in the Claude scratch folder is no longer used.
 
 ## Goal
 A Rust command-line tool, `strumline/`, that turns a song into a finished 1080 x 1920, 60 fps video for YouTube Shorts and Instagram Reels. Glowing lines on pure black that follow the strums.
