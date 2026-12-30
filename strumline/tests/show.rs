@@ -354,6 +354,9 @@ fn a_change_of_scene_has_no_jump() {
         assert!(all > 0.01, "{name}: {all}");
         // Both scenes fade over 87 pictures, and the second figure comes within 19.5. A fade goes at most 1.5 times as fast as a straight line.
         assert!(most <= usual + light * 1.5 * (2.0 / 87.0 + 1.0 / 19.5), "{name}: {most}");
+        // Until the second figure comes, after picture 115, only the first fades beside the scenes, over 67.5.
+        let before = steps[..73].iter().copied().fold(0.0, f64::max);
+        assert!(before <= usual + light * 1.5 * (2.0 / 87.0 + 1.0 / 67.5), "{name}: {before}");
     }
 }
 

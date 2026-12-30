@@ -5,7 +5,7 @@
 - Three settings for the mood, for one song or for each song of a playlist: `light` for how brightly the figure lights its scene, `haze` for how much mist there is, and `glow` for how much the figure brightens on each strum. At 1, or not written, everything looks as before.
 - Each song of a playlist can have its own scene: `strumline "Song A.wav" scene=lake "Song B.wav" scene=forest`. One place fades slowly into the other, over 14.5 seconds, and two figures are never seen at once.
 - `join` can be up to 20 seconds. Normally it is 14.5 where the scene changes, and 4 as before where it does not.
-- A song in a playlist that is cut with `part=` fades in and out at its joins, over up to 1.5 seconds at its start and half of the join at its end. Before, it was 0.3 seconds.
+- A song in a playlist that is cut with `part=` fades in and out at its joins, over up to 1.5 seconds at its start, and at its end over all of the join that lies in it: normally 2 seconds, or 12 where the scene changes. Before, it was 0.3 seconds.
 - When the graphics chip runs out of memory in the middle of a video, `strumline` says so, and keeps the finished pieces of a playlist.
 - The kept pieces of a playlist are in one folder whatever its scenes, such as `Night songs.parts`. Folders from before with a scene in their name, such as `Night songs-lake.parts`, are no longer used and can be deleted.
 

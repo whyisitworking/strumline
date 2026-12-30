@@ -127,8 +127,12 @@ pub fn disagreement(given: &(Group, Vec<(PathBuf, Group)>), kept: &(Group, Vec<(
             count(kept_songs.len())
         ));
     }
-    for ((file, own), (_, kept_own)) in songs.iter().zip(kept_songs) {
+    for (i, ((file, own), (_, kept_own))) in songs.iter().zip(kept_songs).enumerate() {
         for name in names([all, own]) {
+            // Nothing comes before the first song, so a join for all songs is not for it.
+            if i == 0 && name == "join" {
+                continue;
+            }
             let Some(value) = own.get(name).or_else(|| all.get(name)).filter(|value| *value != "auto") else { continue };
             let kept = kept_own.get(name).or_else(|| kept_all.get(name));
             if kept != Some(value) {

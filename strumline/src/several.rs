@@ -226,7 +226,7 @@ fn plain(all: &Group, songs: &[(PathBuf, Group)], folder: &Path, normal: bool) -
     let mut own: Vec<(PathBuf, Group)> = songs.iter().map(|(song, own)| (real(song), settings(own))).collect();
     if normal && !every.contains_key("join") {
         // How long a change normally is depends on the scenes around it.
-        let place = |i: usize| songs[i].1.get("scene").or(all.get("scene"));
+        let place = |i: usize| songs[i].1.get("scene").or(every.get("scene"));
         for (i, (_, own)) in own.iter_mut().enumerate() {
             let join = normal_join(i > 0 && place(i) != place(i - 1));
             own.entry("join".into()).or_insert_with(|| join.to_string());
@@ -409,7 +409,8 @@ struct SongRecipe<'a> {
     rise: Option<(usize, usize)>,
     /// The change out of the song, in the same way, with the frame where the song ends in front.
     fall: Option<(usize, usize, usize)>,
-    margin: f64,
+    /// In a scene, how far the figure is looked at beyond its song, where the piece has some of a change.
+    margin: Option<f64>,
 }
 
 fn keys(asked: &Asked, plan: &Plan, pieces: &[Piece]) -> Result<Vec<String>> {
@@ -427,6 +428,8 @@ fn keys(asked: &Asked, plan: &Plan, pieces: &[Piece]) -> Result<Vec<String>> {
             let shows = |end: usize, long: usize| first < end as i64 && first + piece.frames as i64 > end as i64 - long as i64;
             let next = plan.timeline.slots.get(i + 1).map_or(0, |next| next.join);
             let over = slot.frames - slot.after + next;
+            let rise = shows(slot.before, slot.join).then_some((slot.before, slot.join));
+            let fall = shows(over, next).then_some((slot.frames, slot.after, next));
             SongRecipe {
                 song: &timing.song,
                 timing: &timings[i],
@@ -443,9 +446,9 @@ fn keys(asked: &Asked, plan: &Plan, pieces: &[Piece]) -> Result<Vec<String>> {
                 haze: wish.spot.haze,
                 glow: wish.glow,
                 first,
-                rise: shows(slot.before, slot.join).then_some((slot.before, slot.join)),
-                fall: shows(over, next).then_some((slot.frames, slot.after, next)),
-                margin: margin(&plan.timeline, i),
+                rise,
+                fall,
+                margin: (!black && (rise.is_some() || fall.is_some())).then(|| margin(&plan.timeline, i)),
             }
         };
         parts::key(&Recipe {

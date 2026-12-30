@@ -88,7 +88,7 @@ strumline scene=lake "Song A.wav" visual=ring colour=ember "Song B.wav" "Song C.
 
 Settings before the first song are for all songs, others for the song before them. `join=6` sets the seconds of change into a song (1 to 20, normally 4, or 14.5 where the scene changes), `part=0:20-end` uses a part, `out=FILE` names the video. `width=1920 height=1080` before the first song sets the size, also on black, where the normal size is 1080 x 1920.
 
-`scene=` after a song gives that song its own scene: `strumline "A.wav" scene=lake "B.wav" scene=forest`. One place fades into the other over the seconds of `join`, and both songs are heard for about a tenth of it. With the normal 14.5 seconds, a song between two changes of scene must be at least 16 seconds long, the first 12 and the last 4: for short parts, write a smaller `join`. Either every song has a scene or none has.
+`scene=` after a song gives that song its own scene: `strumline "A.wav" scene=lake "B.wav" scene=forest`. One place fades into the other over the seconds of `join`, and both songs are heard for about a tenth of it. With the normal 14.5 seconds, a song between two changes of scene must be at least 16 seconds long, 4 to come and 12 to go. For short parts, write a smaller `join`. Either every song has a scene or none has.
 
 If the command and the `.playlist` file disagree, `strumline` stops. `--force` then starts the file afresh and keeps the old one as `.playlist.bak` (then `.bak2`, and so on): ask the user first, because the file may hold their changes.
 

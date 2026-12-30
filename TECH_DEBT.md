@@ -17,6 +17,7 @@ Things that work well enough for now and should be fixed later. Saving videos co
 | 8 | HDR has no tests, and its flicker is measured as on an ordinary screen | Yes, HDR | 30 December 2026 |
 | 9 | Strums are counted for `one-line` before close ones are joined | Yes, the video can stop | 30 December 2026 |
 | 11 | A real lack of graphics memory was never tried | Only when it happens | 31 December 2026 |
+| 12 | Two loud whole songs can be too loud together where the scene changes | Yes, their sound | 31 December 2026 |
 
 ### 2. Scenes are heavy at the full size of a laptop screen
 - **Where:** `strumline/src/stage/`.
@@ -63,6 +64,11 @@ Things that work well enough for now and should be fixed later. Saving videos co
 - **Where:** `finish` in `strumline/src/stage/gpu.rs`, and `write` in `strumline/src/video.rs`.
 - **Why it matters:** the run should end with a clear message and keep its finished pieces. The tests use an error made on purpose and a texture that is too large. The stamp was tried once by hand with a wrong number, and has no test of its own.
 - **Fix:** try 3840 x 3840 in HDR with two scenes on a Mac with 8 GB, and look at the message.
+
+### 12. Two loud whole songs can be too loud together where the scene changes
+- **Where:** `write_sound` in `strumline/src/several.rs` adds the end of one song to the start of the next, for 1.5 s normally. Songs cut with `part=` fade there, whole songs do not.
+- **Matters when:** a whole song is still loud at its very end and the next one starts loud. The sum can go over the loudest a file can hold, and crackle. Not heard so far. In the 12 songs of Side B it cannot happen: the loudest end and the loudest start together reach under half of what fits.
+- **Fix:** fade whole songs there as well, if the user wants that.
 
 ## Fixed
 

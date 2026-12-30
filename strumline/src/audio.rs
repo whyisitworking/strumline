@@ -111,8 +111,9 @@ pub fn encode_m4a(samples: &[f32], rate: u32, channels: u16, out: &Path) -> Resu
     std::fs::rename(&temporary.0, out).with_context(|| format!("Could not write {}", out.display()))
 }
 
-/// The same for a song between others: a cut end fades over the whole of its half of the change, so many samples of each channel
-/// before and after. The song's own start and end stay as they are.
+/// The same for a song between others: a cut end fades over all of the change that lies in the song, and a cut start over a second and
+/// a half of it at most. `before` and `after` are these stretches, in samples of each channel. The song's own start and end stay as they
+/// are.
 pub fn fade_joins(samples: &mut [f32], rate: u32, channels: u16, part: &Part, [before, after]: [usize; 2]) {
     // The next song is soon there, and only the one before it takes its time to go.
     let before = if part.from > 0.0 { before.min(rate as usize * 3 / 2) } else { 0 };

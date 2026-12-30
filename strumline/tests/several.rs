@@ -423,9 +423,16 @@ fn each_song_can_have_its_own_scene() {
     good(&dir, &written("join=14.5"));
     let why = refused(&dir, &written("join=4"));
     assert!(why.contains("the command says join=4, and the playlist file says join=14.5."), "{why}");
+    // Nothing comes before the first song, so a join for all songs is only for the others.
+    good(&dir, &["join=14.5", "a.wav", "scene=hall", "b.wav", "scene=star-chart", "c.wav", "scene=star-chart", "join=4", "--check"]);
     for (kind, name) in ["a.wav", "b.wav", "c.wav"].iter().enumerate() {
         song(&dir, name, 5.5, kind);
     }
+
+    // No scene and scene=none are the same place.
+    std::fs::write(&list, "a.wav  scene=none\nb.wav\n").unwrap();
+    good(&dir, &["a.wav", "b.wav", "join=4", "--check"]);
+    assert!(refused(&dir, &["a.wav", "b.wav", "join=14.5", "--check"]).contains("says join=4."));
 
     // A command that gives a song another scene than the playlist file does.
     std::fs::write(&list, "scene=hall  join=1\n\na.wav\nb.wav  scene=star-chart\n").unwrap();
@@ -464,6 +471,22 @@ fn each_song_can_have_its_own_scene() {
         assert_eq!(drawn(&dir, parts, &changes), (missing.len(), 7));
         assert!(std::fs::read(video("mix")).unwrap() == whole, "{missing:?}");
     }
+}
+
+#[test]
+fn a_much_longer_join_leaves_the_pieces_away_from_it() {
+    if gpu().is_none() {
+        return;
+    }
+    let dir = folder("several-longer");
+    song(&dir, "a.wav", 40.0, 0);
+    song(&dir, "b.wav", 10.0, 1);
+    let run = |join| ["scene=star-chart", "width=240", "height=240", "fps=30", join, "a.wav", "b.wav", "--force"];
+    let parts = "several-longer-240x240-30fps.parts";
+    // The first song is cut at 30 s.
+    assert_eq!(drawn(&dir, parts, &run("join=4")), (4, 4));
+    // Over 10 s, the figures have to be looked at further from their songs.
+    assert_eq!(drawn(&dir, parts, &run("join=12")), (3, 4));
 }
 
 #[test]
