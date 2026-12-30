@@ -13,6 +13,7 @@ Things that work well enough for now and should be fixed later. Saving videos co
 | 3 | A scene made large stays slow when it is shown small | No | 30 December 2026 |
 | 4 | Speed was never measured on a quiet Mac | No | 30 December 2026 |
 | 5 | Thin lines of the star chart may shimmer in a small window | No | 30 December 2026 |
+| 6 | The ring in the lake can flicker just over the limit | Yes, kept on purpose | 30 December 2026 |
 
 ### 1. The preview shows blocks when maximized
 - **Where:** `strumline/src/preview.rs`, `fitting` and `play`.
@@ -45,6 +46,12 @@ Things that work well enough for now and should be fixed later. Saving videos co
 - **Where:** `strumline/src/stage/star_chart.wgsl`, in a window much smaller than the video.
 - **Seen:** noted in a review, not looked at on a screen.
 - **Fix:** look first. If it shimmers, draw larger and make the picture smaller.
+
+### 6. The ring in the lake can flicker just over the limit
+- **Where:** the bars of the ring and their glow, in `scene=lake`.
+- **Seen:** 2.1% in a whole song at 1920 x 1080, where the limit is 2%. It was over for one picture. `compose` gave 1.9% at the same moment.
+- **Decided:** the user keeps the look as it is. The program still prints "TOO MUCH" for such a song.
+- **Fix, if it matters later:** dim the ring a little in the lake only.
 
 ## Fixed
 
