@@ -157,14 +157,31 @@ fn glow_changes_how_bright_a_strum_is() {
 fn without_glow_a_strum_does_not_flash() {
     let song = slow_song();
     for name in FIGURES {
+        // Travelling lights and small rings are at their largest long after the strum.
         let flash = |glow: f64| {
             let figure = glowing(name, &song, 0.0, glow);
-            let [before, after] = [-0.02, 0.05].map(|d| average(&picture(&*figure, STRUM + d, DRAFT)));
-            (after - before).abs()
+            let light = |d: f64| average(&picture(&*figure, STRUM + d, DRAFT));
+            let before = light(-0.02);
+            [0.05, 0.15, 0.3, 0.6, 1.0, 1.5].map(|d| (light(d) - before).abs())
         };
         let (still, usual) = (flash(0.0), flash(1.0));
-        println!("{name}: a strum changes the light by {still:.3}, usually {usual:.3}");
+        println!("{name}: a strum changes the light by {still:.3?}, usually {usual:.3?}");
         // The bars of the ring still grow, and that alone is a fifth of its change here.
-        assert!(still < usual / 4.0, "{name}: {still}, usually {usual}");
+        let most = |changes: [f64; 6]| changes.into_iter().fold(0.0, f64::max);
+        assert!(most(still) < most(usual) / 4.0, "{name}: {still:?}, usually {usual:?}");
+    }
+}
+
+#[test]
+fn glow_does_not_change_movement() {
+    let song = slow_song();
+    let usual = Pulse::hear(&song);
+    for lift in [0.0, 2.0] {
+        let mut pulse = Pulse::hear(&song);
+        pulse.lift = lift;
+        for t in (0..400).map(|i| 99.0 + i as f64 * 0.01) {
+            assert_eq!((pulse.beat(t), pulse.sway(t), pulse.way(t)), (usual.beat(t), usual.sway(t), usual.way(t)));
+            assert_eq!((pulse.glow(t), pulse.flash(t)), (usual.glow(t) * lift, usual.beat(t) * lift));
+        }
     }
 }

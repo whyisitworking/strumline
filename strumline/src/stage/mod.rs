@@ -319,32 +319,10 @@ impl Stage {
         self.figures.iter().map(|actor| Role { actor, inside: t, strength: 1.0 }).collect()
     }
 
-    /// Where the figures stand: between their own places, the nearer to one the more of it is seen. So they stand together,
-    /// and move smoothly from one place to the next.
+    /// Where the figures stand: between their own places, so that they stand together and move smoothly from one to the next.
     fn shared_page(&self, roles: &[Role], window: &Window, size: Size) -> Page {
-        let of = |wish: &Wish| page(&self.home, wish, window, size);
-        match roles {
-            [] => of(&Wish::default()),
-            [one] => of(&one.actor.wish),
-            _ => {
-                let all: f64 = roles.iter().map(|r| r.strength).sum();
-                let mean = |part: fn(&Page) -> f64| roles.iter().map(|r| r.strength * part(&of(&r.actor.wish))).sum::<f64>() / all;
-                Page { x: mean(|p| p.x), y: mean(|p| p.y), width: mean(|p| p.width) }
-            }
-        }
-    }
-
-    /// The light and the haze that were asked for, between those of the figures in the same way as their places.
-    fn mood(&self, roles: &[Role]) -> [f32; 4] {
-        let of = |part: fn(&Wish) -> f64| match roles {
-            [] => part(&Wish::default()),
-            [one] => part(&one.actor.wish),
-            _ => {
-                let all: f64 = roles.iter().map(|r| r.strength).sum();
-                roles.iter().map(|r| r.strength * part(&r.actor.wish)).sum::<f64>() / all
-            }
-        };
-        [of(|w| w.light) as f32, of(|w| w.haze) as f32, 0.0, 0.0]
+        let mean = |part: fn(&Page) -> f64| between(roles, |wish| part(&page(&self.home, wish, window, size)));
+        Page { x: mean(|p| p.x), y: mean(|p| p.y), width: mean(|p| p.width) }
     }
 
     /// For comparing pictures.
@@ -362,6 +340,18 @@ impl Stage {
 enum Drawn {
     Bytes(Vec<u8>),
     Light(Vec<u16>),
+}
+
+/// A number of what was asked for, between those of the figures: the nearer to one, the more of it is seen.
+fn between(roles: &[Role], of: impl Fn(&Wish) -> f64) -> f64 {
+    match roles {
+        [] => of(&Wish::default()),
+        [one] => of(&one.actor.wish),
+        _ => {
+            let all: f64 = roles.iter().map(|r| r.strength).sum();
+            roles.iter().map(|r| r.strength * of(&r.actor.wish)).sum::<f64>() / all
+        }
+    }
 }
 
 fn too_large(size: Size) -> String {
@@ -409,7 +399,7 @@ impl Stage {
             scale: window.scale as f32,
             push: self.push(t) as f32,
             mist: drift(MIST, t),
-            mood: self.mood(roles),
+            mood: [between(roles, |wish| wish.light) as f32, between(roles, |wish| wish.haze) as f32, 0.0, 0.0],
         };
         // The figures are drawn before the graphics chip is asked for anything.
         let drawn = page.width.ceil().clamp(DRAWN, DRAWN_MOST) as i32;

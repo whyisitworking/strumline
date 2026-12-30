@@ -271,11 +271,14 @@ fn light_and_haze_change_the_scene() {
         assert!(picture(100.0, 0.3, 1.0) == picture(100.0, 2.0, 1.0), "{place:?}");
         let [clear, usual, thick] = [0.0, 1.0, 2.0].map(|haze| of(1.0, haze));
         let (less, more) = (difference(&clear, &usual), difference(&usual, &thick));
+        // Mist holds the light of the figure, so thicker air is brighter.
+        let [least, some, most] = [&clear, &usual, &thick].map(|p| average(p));
+        println!("{place:?}: haze gives {least:.2}, {some:.2}, {most:.2}");
         println!("{place:?}: haze changes {less:.2} and {more:.2}");
         if place == Place::StarChart {
             assert_eq!((less, more), (0.0, 0.0));
         } else {
-            assert!(less > 0.5 && more > 0.5, "{place:?}: {less}, {more}");
+            assert!(less > 0.5 && more > 0.5 && least < some && some < most, "{place:?}: {least}, {some}, {most}");
         }
     }
 }
