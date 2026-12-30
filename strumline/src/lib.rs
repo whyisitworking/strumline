@@ -9,6 +9,7 @@ pub mod draw;
 pub mod fern;
 pub mod figure;
 pub mod film;
+pub mod flicker;
 pub mod language;
 pub mod look;
 pub mod loudness;

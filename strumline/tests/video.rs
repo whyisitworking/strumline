@@ -5,7 +5,7 @@ use std::process::Command;
 use strumline::audio::{Part, decode, encode_m4a, fade_cuts};
 use strumline::draw::Scene;
 use strumline::timing::listen;
-use strumline::video::{DRAFT, FULL, SOUND_RATE, save};
+use strumline::video::{DRAFT, FULL, SOUND_RATE, Size, save};
 
 /// White for a tenth of a second at each time.
 struct Flashes(Vec<f64>);
@@ -210,4 +210,81 @@ fn a_preview_is_not_a_draft() {
     );
     let help = String::from_utf8(tool(&["--help"]).stdout).unwrap();
     assert!(help.contains("--preview") && help.contains("Play it in a window instead of making a video"), "{help}");
+}
+
+struct Flashing {
+    /// How many times a second.
+    speed: f64,
+    /// How much of the width flashes.
+    part: f32,
+}
+
+impl Scene for Flashing {
+    fn draw(&self, canvas: &Canvas, t: f64) {
+        canvas.clear(Color::BLACK);
+        if (t * self.speed).fract() < 0.5 {
+            let paint = skia_safe::Paint::new(Color4f::new(1.0, 1.0, 1.0, 1.0), None);
+            canvas.draw_rect(skia_safe::Rect::from_wh(540.0 * self.part, 960.0), &paint);
+        }
+    }
+}
+
+#[test]
+fn flicker_counts_flashes() {
+    let out = folder("flicker").join("video.mp4");
+    let look = |speed: f64, part: f32| save(&Flashing { speed, part }, &beeps(&[], 3.0), 3.0, DRAFT, &out, |_, _| {}).unwrap();
+    let fast = look(5.0, 1.0);
+    assert_eq!(fast.worst, 100.0);
+    // The fourth flash ends at 0.9 s.
+    assert!((0.9..1.0).contains(&fast.at), "{}", fast.at);
+    assert_eq!(look(2.0, 1.0).worst, 0.0);
+    assert!((look(5.0, 1.0 / 3.0).worst - 100.0 / 3.0).abs() < 0.1);
+}
+
+#[test]
+fn a_stopped_scene_leaves_nothing() {
+    use strumline::film::Film;
+    use strumline::stage::{Place, Stage, gpu::Gpu, layout::Wish};
+    if Gpu::new().is_err() {
+        return;
+    }
+    /// Does something unexpected one second in.
+    struct Trouble<F: Fn() + Sync>(Stage, F);
+    impl<F: Fn() + Sync> Film for Trouble<F> {
+        fn picture(&self, t: f64, size: Size) -> Vec<u8> {
+            if t == 1.0 {
+                (self.1)();
+            }
+            self.0.picture(t, size)
+        }
+    }
+    let dir = folder("stopped-scene");
+    let out = dir.join("video.mp4");
+    let size = Size { width: 480, height: 270, fps: 30 };
+    let stage = || Stage::new(Place::StarChart, Box::new(Orange), 20.0, size, Wish::default()).unwrap();
+    let error = save(&Trouble(stage(), || panic!("on purpose")), &beeps(&[], 20.0), 20.0, size, &out, |_, _| {}).unwrap_err();
+    assert!(format!("{error:#}").contains("could not be drawn"), "{error:#}");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    let name = dir.join("video.part.mp4").display().to_string();
+    let end = || drop(Command::new("pkill").args(["-9", "-f", &format!("ffmpeg.*{name}")]).status());
+    let error = save(&Trouble(stage(), end), &beeps(&[], 20.0), 20.0, size, &out, |_, _| {}).unwrap_err();
+    assert!(format!("{error:#}").contains("ffmpeg stopped: signal"), "{error:#}");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+}
+
+#[test]
+fn a_scene_is_saved_like_the_approved_clips() {
+    use strumline::stage::{Place, Stage, gpu::Gpu, layout::Wish};
+    if Gpu::new().is_err() {
+        return;
+    }
+    let out = folder("grain").join("video.mp4");
+    let size = Size { width: 480, height: 270, fps: 30 };
+    // The encoder writes its settings into the video. The finer ones, for glows on black, spend three times as much on the grain.
+    let settings = || String::from_utf8_lossy(&std::fs::read(&out).unwrap()).into_owned();
+    let stage = Stage::new(Place::StarChart, Box::new(Orange), 1.0, size, Wish::default()).unwrap();
+    save(&stage, &beeps(&[], 1.0), 1.0, size, &out, |_, _| {}).unwrap();
+    assert!(settings().contains("crf=17.0") && settings().contains("aq=1:"));
+    save(&Orange, &beeps(&[], 1.0), 1.0, DRAFT, &out, |_, _| {}).unwrap();
+    assert!(settings().contains("crf=15.0") && settings().contains("aq=3:"));
 }

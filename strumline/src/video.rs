@@ -2,6 +2,7 @@
 use crate::audio::{file_url, start};
 use crate::draw::{Scene, WIDTH};
 use crate::film::Film;
+use crate::flicker::{Flicker, Watch, squares};
 use anyhow::{Context, Result, bail};
 use skia_safe::{AlphaType, ColorType, ImageInfo, surfaces};
 use std::fs::File;
@@ -11,7 +12,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::sync_channel;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Size {
     pub width: i32,
     pub height: i32,
@@ -20,6 +21,8 @@ pub struct Size {
 
 pub const FULL: Size = Size { width: 1080, height: 1920, fps: 60 };
 pub const DRAFT: Size = Size { width: 540, height: 960, fps: 30 };
+/// The normal size of a scene.
+pub const SCENE: Size = Size { width: 1920, height: 1080, fps: 60 };
 /// Samples a second in the sound of a video, which has two channels.
 pub const SOUND_RATE: u32 = 48_000;
 
@@ -34,6 +37,18 @@ pub fn picture(scene: &(impl Scene + ?Sized), t: f64, size: Size) -> Vec<u8> {
     scene.draw(surface.canvas(), t);
     drop(surface);
     pixels
+}
+
+/// Saves what `picture` gives as a PNG file.
+pub fn save_still(picture: &[u8], size: Size, out: &Path) -> Result<()> {
+    let said = || format!("Could not write {}", out.display());
+    let colours: Vec<u8> = picture.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
+    let file = std::io::BufWriter::new(File::create(out).with_context(said)?);
+    let mut encoder = png::Encoder::new(file, size.width as u32, size.height as u32);
+    encoder.set_color(png::ColorType::Rgb);
+    let mut writer = encoder.write_header().with_context(said)?;
+    writer.write_image_data(&colours).with_context(said)?;
+    writer.finish().with_context(said)
 }
 
 /// How many threads draw at once.
@@ -55,7 +70,15 @@ impl Drop for Leftovers<'_> {
 }
 
 /// Draws every frame and saves it with `sound`. `progress` hears how many frames are done, out of how many.
-pub fn save(film: &(impl Film + ?Sized), sound: &[f32], end: f64, size: Size, out: &Path, progress: impl Fn(usize, usize)) -> Result<()> {
+/// Tells how much the video flickers.
+pub fn save(
+    film: &(impl Film + ?Sized),
+    sound: &[f32],
+    end: f64,
+    size: Size,
+    out: &Path,
+    progress: impl Fn(usize, usize),
+) -> Result<Flicker> {
     let said = || format!("Could not write {}", out.display());
     let [pictures, samples] = ["part.mp4", "part.f32"].map(|e| out.with_extension(e));
     // The sound file is also the lock: two runs writing the same video would ruin it.
@@ -70,11 +93,19 @@ pub fn save(film: &(impl Film + ?Sized), sound: &[f32], end: f64, size: Size, ou
     lock.set_len(0).with_context(said)?;
     let sound = &sound[..sound.len().min((end * SOUND_RATE as f64).round() as usize * 2)];
     lock.write_all(&sound.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>()).with_context(said)?;
-    write(film, end, size, &files[0], &files[1], progress).with_context(said)?;
-    std::fs::rename(&files[0], out).with_context(said)
+    let flicker = write(film, end, size, &files[0], &files[1], progress).with_context(said)?;
+    std::fs::rename(&files[0], out).with_context(said)?;
+    Ok(flicker)
 }
 
-fn write(film: &(impl Film + ?Sized), end: f64, size: Size, out: &Path, samples: &Path, progress: impl Fn(usize, usize)) -> Result<()> {
+fn write(
+    film: &(impl Film + ?Sized),
+    end: f64,
+    size: Size,
+    out: &Path,
+    samples: &Path,
+    progress: impl Fn(usize, usize),
+) -> Result<Flicker> {
     let mut child = start(
         Command::new("ffmpeg")
             .args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr0"])
@@ -82,8 +113,9 @@ fn write(film: &(impl Film + ?Sized), end: f64, size: Size, out: &Path, samples:
             .args(["-f", "f32le", "-ar", &SOUND_RATE.to_string(), "-ac", "2", "-i"])
             .arg(file_url(samples))
             .args(["-map", "0:v", "-map", "1:a", "-vf", "scale=in_range=pc:out_range=tv:out_color_matrix=bt709,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709"])
-            // Extra bits for the dark parts keep the soft glows free of bands.
-            .args(["-c:v", "libx264", "-crf", "15", "-preset", "medium", "-aq-mode", "3"])
+            .args(["-c:v", "libx264", "-preset", "medium"])
+            // Without grain, extra bits for the dark parts keep the soft glows free of bands.
+            .args(if film.has_grain() { ["-crf", "17", "-aq-mode", "1"] } else { ["-crf", "15", "-aq-mode", "3"] })
             .args(["-g", &(size.fps / 2).to_string(), "-flags", "+cgop"])
             .args(["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"])
             .args(["-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", "-f", "mp4"])
@@ -96,6 +128,7 @@ fn write(film: &(impl Film + ?Sized), end: f64, size: Size, out: &Path, samples:
     let frames = (end * size.fps as f64).ceil() as usize;
     let workers = workers();
     // Each worker draws every nth frame, and waits when it is two ahead, so frames arrive in order.
+    let mut watch = Watch::new(size.fps);
     let (sent, why) = std::thread::scope(|scope| {
         let listener = scope.spawn(move || {
             let mut why = vec![];
@@ -107,7 +140,9 @@ fn write(film: &(impl Film + ?Sized), end: f64, size: Size, out: &Path, samples:
                 let (give, take) = sync_channel(2);
                 let artist = scope.spawn(move || {
                     for i in (w..frames).step_by(workers) {
-                        if give.send(film.picture(i as f64 / size.fps as f64, size)).is_err() {
+                        let picture = film.picture(i as f64 / size.fps as f64, size);
+                        let light = squares(&picture, size);
+                        if give.send((picture, light)).is_err() {
                             return; // ffmpeg stopped
                         }
                     }
@@ -120,8 +155,9 @@ fn write(film: &(impl Film + ?Sized), end: f64, size: Size, out: &Path, samples:
                 if STOPPED.load(Relaxed) {
                     return Err(Error::other("stopped"));
                 }
-                let frame = lanes[i % workers].recv().map_err(|_| Error::other("a picture could not be drawn"))?;
+                let (frame, light) = lanes[i % workers].recv().map_err(|_| Error::other("a picture could not be drawn"))?;
                 pipe.write_all(&frame)?;
+                watch.see(light);
                 progress(i + 1, frames);
             }
             Ok(())
@@ -138,6 +174,6 @@ fn write(film: &(impl Film + ?Sized), end: f64, size: Size, out: &Path, samples:
     match sent {
         Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => bail!(e),
         _ if !done.success() => bail!("ffmpeg stopped: {}", if why.is_empty() { done.to_string() } else { why }),
-        sent => Ok(sent?),
+        sent => sent.map(|()| watch.result()).map_err(Into::into),
     }
 }

@@ -46,13 +46,15 @@ fn fingerprint(path: &Path) -> Result<String> {
     Ok(format!("{hash:016x}"))
 }
 
+/// A time as it is written in names, such as "1m05".
+pub fn clock(t: f64) -> String {
+    let t = (t * 1000.0).round() / 1000.0;
+    let (m, s) = ((t / 60.0) as u64, t % 60.0);
+    if s.fract() < 1e-6 { format!("{m}m{s:02.0}") } else { format!("{m}m{s:06.3}") }
+}
+
 /// A name beside the song, such as "song-0m20-2m50.timing.json" or "song+guitar.timing.json".
 pub fn beside(song: &Path, part: &Part, strums_from: Option<&Path>, ending: &str) -> PathBuf {
-    let clock = |t: f64| {
-        let tenths = (t * 1000.0).round() / 1000.0;
-        let (m, s) = ((tenths / 60.0) as u64, tenths % 60.0);
-        if s.fract() < 1e-6 { format!("{m}m{s:02.0}") } else { format!("{m}m{s:06.3}") }
-    };
     let mut name = song.file_stem().unwrap_or_default().to_os_string();
     if !part.is_whole() {
         name.push(format!("-{}-{}", clock(part.from), part.to.map_or("end".into(), clock)));

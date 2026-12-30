@@ -1,13 +1,18 @@
 //! The small language of songs and settings: `visual=ring one.wav colour=ember`.
 //! Settings before the first song are for all songs, the others for the song before them.
 use crate::look::{Look, palette_names};
+use crate::stage::Place;
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Every setting there is.
-pub const SETTINGS: [&str; 2] = ["visual", "colour"];
+pub const SETTINGS: [&str; 9] = ["visual", "colour", "scene", "size", "x", "y", "fps", "width", "height"];
+/// Those that describe the whole video, and so stand before the first song.
+pub const WHOLE: [&str; 3] = ["fps", "width", "height"];
+/// Those that say where the figure is in its scene.
+pub const PLACING: [&str; 3] = ["size", "x", "y"];
 const MOST_CODES: usize = 5;
 
 #[derive(Debug, PartialEq)]
@@ -49,6 +54,61 @@ pub fn arrange(items: &[OsString]) -> Result<(Group, Vec<(PathBuf, Group)>)> {
     }
     ensure!(!songs.is_empty(), "Which song? For example: strumline song.mp3 visual=ring");
     Ok((all, songs))
+}
+
+/// A value of the setting `scene`. `None` is plain black.
+pub fn scene(value: &str) -> Result<Option<Place>> {
+    ensure!(!value.is_empty(), "scene= has no value. Write for example scene=lake");
+    if value == "none" {
+        return Ok(None);
+    }
+    if let Some(place) = Place::ALL.into_iter().find(|place| place.name() == value) {
+        return Ok(Some(place));
+    }
+    let known: Vec<&str> = Place::ALL.iter().map(|place| place.name()).chain(["none"]).collect();
+    match nearest(value, &known) {
+        Some(near) => bail!("There is no scene called {value}. Did you mean {near}?"),
+        None => bail!("There is no scene called {value}. There are {}.", known.join(", ")),
+    }
+}
+
+/// A value of `size`, `x`, `y`, `width` or `height`. Only digits, with a point between them if needed.
+pub fn number(name: &str, value: &str) -> Result<f64> {
+    let (kind, low, high, example) = match name {
+        "size" => ("a number", 0.1, 4.0, "1.2"),
+        "width" => ("an even number", 240.0, 3840.0, "1920"),
+        "height" => ("an even number", 240.0, 3840.0, "1080"),
+        _ => ("a number", 0.0, 1.0, "0.5"),
+    };
+    let even = kind.contains("even");
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let written = digits(value) || (!even && value.split_once('.').is_some_and(|(a, b)| digits(a) && digits(b)));
+    let write = format!("Write {kind} from {low} to {high}, for example {name}={example}");
+    let number = value.parse::<f64>().ok().filter(|_| written).with_context(|| format!("{name}={value} cannot be read. {write}"))?;
+    ensure!((low..=high).contains(&number) && (!even || number % 2.0 == 0.0), "{name}={value} cannot be used. {write}");
+    Ok(number)
+}
+
+/// A value of the setting `fps`.
+pub fn fps(value: &str) -> Result<u32> {
+    match value {
+        "60" => Ok(60),
+        "30" => Ok(30),
+        _ => bail!("fps={value} cannot be used. Write fps=60 or fps=30"),
+    }
+}
+
+/// How to write one song with these settings, each in its right place.
+pub fn command(song: &Path, settings: &Group) -> String {
+    // A name that begins like an option would be taken for one.
+    let place = if song.as_os_str().as_encoded_bytes().starts_with(b"-") { "./" } else { "" };
+    // What the shell would change inside double quotes gets a backslash.
+    let name: String =
+        song.display().to_string().chars().flat_map(|c| "\\\"$`".contains(c).then_some('\\').into_iter().chain([c])).collect();
+    let given = |whole: bool| SETTINGS.iter().filter(move |s| WHOLE.contains(s) == whole).filter_map(|s| Some((s, settings.get(*s)?)));
+    let before: String = given(true).map(|(name, value)| format!("{name}={value} ")).collect();
+    let after: String = given(false).map(|(name, value)| format!(" {name}={value}")).collect();
+    format!("strumline {before}\"{place}{name}\"{after}")
 }
 
 /// A value of the setting `colour`.

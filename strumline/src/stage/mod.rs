@@ -51,6 +51,21 @@ pub enum Place {
     StarChart,
 }
 
+impl Place {
+    pub const ALL: [Place; 6] = [Place::Lake, Place::Forest, Place::Hall, Place::RainWindow, Place::Desert, Place::StarChart];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Place::Lake => "lake",
+            Place::Forest => "forest",
+            Place::Hall => "hall",
+            Place::RainWindow => "rain-window",
+            Place::Desert => "desert",
+            Place::StarChart => "star-chart",
+        }
+    }
+}
+
 /// A figure in a scene that it lights.
 pub struct Stage {
     gpu: Gpu,
@@ -286,6 +301,10 @@ fn soft_edges(rules: &Rules, survey: &Survey, moved: bool) -> [f32; 2] {
 impl Film for Stage {
     fn picture(&self, t: f64, size: Size) -> Vec<u8> {
         self.draw(t, size).expect("the graphics chip stopped")
+    }
+
+    fn has_grain(&self) -> bool {
+        true
     }
 }
 

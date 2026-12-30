@@ -5,7 +5,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use strumline::audio::encode_m4a;
-use strumline::language::{Colour, Group, Item, arrange, colour, item, nearest};
+use strumline::language::{Colour, Group, Item, arrange, colour, item, nearest, number};
 
 fn items(all: &[&str]) -> Vec<OsString> {
     all.iter().map(OsString::from).collect()
@@ -173,10 +173,10 @@ fn mistakes_are_explained_before_anything_is_drawn() {
         (&["song.mp3", "ember"], "There is no file called ember. Did you mean colour=ember?".into()),
         (&["song.mp3", "#ff5a3c"], "There is no file called #ff5a3c. Did you mean colour=#ff5a3c?".into()),
         (&["nothing.mp3"], "There is no file called nothing.mp3.".into()),
-        (&["song.mp3", "sise=2"], "There is no setting called sise. There are visual, colour.".into()),
+        (&["song.mp3", "sise=2"], "There is no setting called sise. Did you mean size?".into()),
         (&["song.mp3", "visul=ring"], "There is no setting called visul. Did you mean visual?".into()),
         (&["song.mp3", "color=ember"], "There is no setting called color. Did you mean colour?".into()),
-        (&["size=2.mp3"], "There is no setting called size. There are visual, colour. If you mean the file, write ./size=2.mp3".into()),
+        (&["size=2.mp3"], "size=2.mp3 cannot be read. Write a number from 0.1 to 4, for example size=1.2. If you mean the file, write ./size=2.mp3".into()),
         (&["color=a.mp3"], "There is no setting called color. Did you mean colour? If you mean the file, write ./color=a.mp3".into()),
         (
             &["visual=ring.mp3"],
@@ -190,6 +190,41 @@ fn mistakes_are_explained_before_anything_is_drawn() {
         (&["song.mp3", "colour=embr"], "There is no palette called embr. Did you mean ember?".into()),
         // Also where the song's own value would win.
         (&["colour=embr", "song.mp3", "colour=ember"], "There is no palette called embr. Did you mean ember?".into()),
+        (&["song.mp3", "lake"], "There is no file called lake. Did you mean scene=lake?".into()),
+        (&["song.mp3", "scene="], "scene= has no value. Write for example scene=lake".into()),
+        (&["song.mp3", "scene=lakes"], "There is no scene called lakes. Did you mean lake?".into()),
+        (
+            &["song.mp3", "scene=moon"],
+            "There is no scene called moon. There are lake, forest, hall, rain-window, desert, star-chart, none.".into(),
+        ),
+        (&["song.mp3", "size=1.2"], "size needs a scene. For example: strumline \"song.mp3\" scene=lake size=1.2".into()),
+        (&["song.mp3", "scene=none", "x=0.3"], "x needs a scene. For example: strumline \"song.mp3\" scene=lake x=0.3".into()),
+        (&["song.mp3", "scene=lake", "size=5"], "size=5 cannot be used. Write a number from 0.1 to 4, for example size=1.2".into()),
+        (&["song.mp3", "scene=lake", "x=2"], "x=2 cannot be used. Write a number from 0 to 1, for example x=0.5".into()),
+        (&["song.mp3", "scene=lake", "size=.8"], "size=.8 cannot be read. Write a number from 0.1 to 4, for example size=1.2".into()),
+        (&["fps=24", "song.mp3"], "fps=24 cannot be used. Write fps=60 or fps=30".into()),
+        (&["song.mp3", "fps=30"], "fps is for the whole video, so it goes before the song: strumline fps=30 \"song.mp3\"".into()),
+        (
+            &["song.mp3", "scene=lake", "height=1080", "width=1920", "visual=curl"],
+            "width is for the whole video, so it goes before the song: strumline width=1920 height=1080 \"song.mp3\" visual=curl scene=lake".into(),
+        ),
+        (
+            &["song.mp3", "scene=lake", "--visual", "curl", "size=2"],
+            with("\"song.mp3\" visual=curl scene=lake size=2"),
+        ),
+        (&["fps=30", "song.mp3", "scene=lake", "--visual", "curl"], with("fps=30 \"song.mp3\" visual=curl scene=lake")),
+        (&["width=1920", "song.mp3", "scene=lake"], "width and height go together. For example: width=1920 height=1080".into()),
+        (
+            &["width=1921", "height=1080", "song.mp3", "scene=lake"],
+            "width=1921 cannot be used. Write an even number from 240 to 3840, for example width=1920".into(),
+        ),
+        (
+            &["width=200", "height=200", "song.mp3", "scene=lake"],
+            "width=200 cannot be used. Write an even number from 240 to 3840, for example width=1920".into(),
+        ),
+        (&["width=1080", "height=1080", "song.mp3"], "width and height need a scene for now. For example: scene=lake".into()),
+        (&["song.mp3", "scene=lake", "--preview"], "Scenes cannot be played in a window yet. Leave out --preview.".into()),
+        (&["fps=60", "song.mp3", "--draft"], "--draft is always 30 pictures a second. Leave out fps=60 or --draft.".into()),
         (&["song.mp3", "two.mp3"], "Playlists are not ready yet. Give one song.".into()),
         (&["song.mp3", "--visual", "ring", "colour=ember"], with("\"song.mp3\" visual=ring colour=ember")),
         (&["colour=rose", "song.mp3", "colour=ember", "--visual", "one-line"], with("\"song.mp3\" visual=one-line colour=ember")),
@@ -208,6 +243,67 @@ fn mistakes_are_explained_before_anything_is_drawn() {
     let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|f| f.unwrap().file_name()).collect();
     left.sort();
     assert_eq!(left.len(), 7, "{left:?}");
+}
+
+#[test]
+fn numbers_have_one_way_to_be_written() {
+    for (text, value) in [("1", 1.0), ("1.20", 1.2), ("0.1", 0.1), ("04", 4.0), ("4", 4.0)] {
+        assert_eq!(number("size", text).unwrap(), value, "{text}");
+    }
+    for wrong in ["", ".8", "8.", "+1", "-1", "1e3", "inf", "NaN", "1,2", " 1", "1.2.3", "0.09", "4.1", "１"] {
+        assert!(number("size", wrong).is_err(), "{wrong}");
+    }
+    assert_eq!((number("x", "0").unwrap(), number("y", "1").unwrap()), (0.0, 1.0));
+    assert_eq!((number("width", "240").unwrap(), number("height", "3840").unwrap()), (240.0, 3840.0));
+    for wrong in ["241", "238", "3842", "1080.0"] {
+        assert!(number("width", wrong).is_err(), "{wrong}");
+    }
+}
+
+#[test]
+fn scenes_and_stills_get_their_own_names() {
+    let dir = folder("scenes");
+    let times: Vec<f64> = (0..10).map(|i| 0.3 + i as f64 * 0.25).collect();
+    encode_m4a(&plucks(&times, 3.0), RATE as u32, 1, &dir.join("song.m4a")).unwrap();
+    let good = |args: &[&str]| {
+        let (worked, said) = tool(&dir, args);
+        assert!(worked, "{args:?}: {said}");
+    };
+    let files = |ending: &str| {
+        let mut all: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+        all.retain(|f| f.ends_with(ending));
+        all.sort();
+        all
+    };
+    let (worked, said) = tool(&dir, &["song.m4a", "--still", "9:00"]);
+    assert!(!worked && said.contains("9:00 is not in the part that is used"), "{said}");
+    assert!(!tool(&dir, &["song.m4a", "--still", "0:01", "--preview"]).0);
+    good(&["song.m4a", "--still", "0:01,0:02.5"]);
+    // Times count from the start of the song.
+    good(&["song.m4a", "--from", "0:01", "--still", "0:02"]);
+    assert_eq!(files(".png"), ["song-0m01-end-ring-0m02.png", "song-ring-0m01.png", "song-ring-0m02.500.png"]);
+    if strumline::stage::gpu::Gpu::new().is_err() {
+        return;
+    }
+    std::thread::scope(|scope| {
+        for args in [
+            &["width=1920", "height=1080", "song.m4a", "scene=lake", "--still", "0:01"][..],
+            &["width=480", "height=270", "song.m4a", "scene=star-chart", "colour=ember", "x=0.30", "size=1.2", "--still", "0:01"],
+            &["song.m4a", "scene=star-chart", "--draft"],
+            &["width=480", "height=270", "fps=30", "song.m4a", "scene=star-chart", "size=1"],
+        ] {
+            scope.spawn(|| good(args));
+        }
+    });
+    assert_eq!(files(".mp4"), ["song-ring-star-chart-480x270-30fps.mp4", "song-ring-star-chart-draft.mp4"]);
+    let all = files(".png");
+    assert!(all.contains(&"song-ring-lake-0m01.png".into()), "{all:?}");
+    assert!(all.contains(&"song-ring-ember-star-chart-size1.2-x0.3-480x270-0m01.png".into()), "{all:?}");
+    let size = |name: &str| {
+        let reader = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(dir.join(name)).unwrap())).read_info().unwrap();
+        (reader.info().width, reader.info().height)
+    };
+    assert_eq!((size("song-ring-0m01.png"), size("song-ring-lake-0m01.png")), ((1080, 1920), (1920, 1080)));
 }
 
 #[test]
