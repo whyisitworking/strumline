@@ -7,11 +7,11 @@ use crate::stage::gpu::Frame;
 use anyhow::Result;
 
 pub const FILES: Files = Files {
-    plates: include_str!("../../../skills/glow-scenes/scenes/hall/plates.json"),
-    light: include_bytes!("../../../skills/glow-scenes/scenes/hall/light.mkv"),
-    mask: include_bytes!("../../../skills/glow-scenes/scenes/hall/mask.png"),
-    sky: include_bytes!("../../../skills/glow-scenes/scenes/hall/sky.png"),
-    depth: include_bytes!("../../../skills/glow-scenes/scenes/hall/depth.png"),
+    plates: include_str!("../../scenes/hall/plates.json"),
+    light: include_bytes!("../../scenes/hall/light.mkv"),
+    mask: include_bytes!("../../scenes/hall/mask.png"),
+    sky: include_bytes!("../../scenes/hall/sky.png"),
+    depth: include_bytes!("../../scenes/hall/depth.png"),
 };
 
 /// The faint light that is there without the figure: the picture of it, times this.
