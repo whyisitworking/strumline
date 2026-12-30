@@ -15,17 +15,24 @@
 
 strumline listens to a song, finds the strums, and draws a figure that moves and glows with them. You can post that figure as it is, or place it in a scene where it is the light. Everything runs on your Mac, and no song leaves it.
 
+- **Six figures, in their own colours, ten palettes or colours of your own**
+- **Six scenes** that the figure really lights, from a mountain lake to a star chart
+- **Any shape** for Shorts, Reels or YouTube, up to 3840 pixels a side, at 60 fps
+- **Several songs in one video**, with a smooth change from each to the next
+- **HDR**, for lines that shine brighter than white
+- **A live preview** that plays the figure with its song before you save anything
+
 ## Install
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/whyisitworking/strumline/main/install.sh | bash
 ```
 
-You need [Homebrew](https://brew.sh). The installer uses it to add Rust and ffmpeg if they are missing.
+You need a Mac with [Homebrew](https://brew.sh). The installer uses it to add Rust and ffmpeg if they are missing, then builds strumline, which takes a few minutes the first time.
 
 | You get | What it does |
 |---|---|
-| `strumline` | Draws the figure on black (1080 × 1920, for Shorts and Reels) or in a scene that it lights (1920 × 1080, for YouTube), at 60 fps |
+| `strumline` | The command that makes the videos |
 | `glow-scenes` | A [Claude Code](https://claude.com/claude-code) skill that runs strumline for you |
 
 To update both, run `strumline update`.
@@ -37,6 +44,8 @@ strumline song.mp3 visual=ring --preview   # play it live in a window
 strumline song.mp3 visual=ring             # save song-ring.mp4
 strumline song.mp3 visual=ring scene=lake  # save song-ring-lake.mp4
 ```
+
+On black, videos are 1080 × 1920, for Shorts and Reels. In a scene they are 1920 × 1080, for YouTube. To choose another size, see [Settings](#settings).
 
 Or ask Claude Code:
 
@@ -79,10 +88,7 @@ Choose one with `scene=`. Any figure works in any scene.
 | **`rain-window`** | **`desert`** | **`star-chart`** |
 | <img src="docs/images/rain-window.jpg" width="270" alt="Raindrops on a window over a city"> | <img src="docs/images/desert.jpg" width="270" alt="Dunes under the Milky Way"> | <img src="docs/images/star-chart.jpg" width="270" alt="Gold ink on a dark star chart"> |
 
-| Setting | What it does |
-|---|---|
-| `size=1.2` | Make the figure larger or smaller. 1 is the normal size of the scene |
-| `x=0.4 y=0.5` | Move the middle of the figure: 0 is the left or top edge, 1 the right or bottom |
+`size=1.2` makes the figure larger, and `x=0.4 y=0.5` moves its middle.
 
 You cannot add your own scenes for now.
 
@@ -93,7 +99,7 @@ strumline hdr=on song.mp3 visual=ring scene=lake             # save song-ring-la
 strumline hdr=on song.mp3 visual=ring scene=lake --preview   # play it live, on a screen with HDR
 ```
 
-The bright cores of the lines then shine up to about five times as bright as white, and keep their colour. The video is HDR10: H.265 with 10 bits. Without `hdr=on`, videos are made for every screen.
+`hdr=on` stands before the song. The bright cores of the lines then shine up to about five times as bright as white, and keep their colour. The video is HDR10: H.265 with 10 bits. Without `hdr=on`, videos are made for every screen.
 
 ## Several songs in one video
 
@@ -118,34 +124,51 @@ scene=lake
 
 Then run `strumline "Night songs.playlist" --force`, where `--force` replaces the old video. Only the parts that changed are drawn again. If you stop a run, the same command continues it.
 
-| Setting | What it does |
-|---|---|
-| `join=6` | Seconds of change into this song, from 1 to 10. Normally 4. The sound of the songs does not overlap |
-| `part=0:20-0:50` | Use only this part of the song. `part=0:20-end` goes to its end |
-| `strums=guitar.wav` | Find the strums in a separate track of the same song |
-| `out=evening.mp4` | Where to save the video. Stands before the first song |
-| `width=1920 height=1080` | The size of the video, on black or in a scene. Stands before the first song |
-| `hdr=on` | Light brighter than white, for screens that can show it. Stands before the first song |
-
-`join`, `part` and `strums` can also stand before the first song. `part`, `strums`, `out`, `width`, `height` and `hdr` work for a single song too. Without a size, videos on black are 1080 × 1920 and those in a scene 1920 × 1080.
-
 Add `--check` to see the times, figures and colours without drawing. Finished pieces are kept in a folder ending in `.parts`, which you can delete at any time.
 
-## Useful options
+## Settings
 
-`visual=` and `colour=` are settings: they describe the video, and stand after the song. Options start with `--`.
+Settings describe the video, and are written `name=value`. With one song, those in the first table stand after it.
+
+| Setting | What it does |
+|---|---|
+| `visual=fern` | The [figure](#figures) |
+| `colour=ember` | A [palette or your own colours](#colours). `colour=original` keeps the figure's own |
+| `scene=lake` | The [scene](#scenes). With several songs, it stands before the first |
+| `size=1.2` | In a scene, how large the figure is. 1 is normal |
+| `x=0.4 y=0.5` | In a scene, where the middle of the figure is: 0 is the left or top edge, 1 the right or bottom |
+| `part=0:20-0:50` | Use only this part of the song. `part=0:20-end` goes to its end |
+| `strums=guitar.wav` | Find the strums in a separate track of the same song |
+| `join=6` | With several songs, the seconds of change into this song, from 1 to 10. Normally 4. The sound of the songs does not overlap |
+
+These are for the whole video, and always stand before the first song:
+
+| Setting | What it does |
+|---|---|
+| `width=1920 height=1080` | The size of the video, each an even number from 240 to 3840 |
+| `fps=30` | 30 frames a second instead of 60 |
+| `hdr=on` | [Light brighter than white](#hdr), for screens that can show it |
+| `out=evening.mp4` | Where to save the video |
+
+For example, a wide video on black of one part of a song:
+
+```bash
+strumline width=1920 height=1080 song.mp3 visual=curl colour=frost part=0:20-0:50
+```
+
+## Options
+
+Options start with `--` and say what to do with the video.
 
 | Option | What it does |
 |---|---|
-| `--from 0:20 --to 0:50` | Use only this part |
+| `--preview` | Play one song live in a window. Space pauses, the left and right arrows jump, and Escape closes |
 | `--draft` | Half size and 30 fps, for a quick look |
-| `--colour 120` | Turn the figure's own colours round the colour wheel, in degrees |
-| `--strums-from guitar.wav` | Find the strums in a separate track of the same song |
-| `--still 0:50,1:10` | Save pictures at these times instead of a video |
+| `--still 0:50,1:10` | Save pictures of one song at these times instead of a video |
+| `--check` | Show what would be made, without drawing |
+| `--force` | Replace a video that is already there |
 
-`--from`, `--to`, `--colour` and `--strums-from` cannot be used together with settings. Use `part=` and `strums=` instead: `strumline song.mp3 visual=ring part=0:20-0:50`.
-
-`fps=30`, before the song, makes a video with 30 frames a second. `strumline --help` lists the rest. In the preview, space pauses, the left and right arrows jump, and Escape closes.
+`strumline --help` lists the rest. Some of them, such as `--visual` and `--from`, do the same as a setting and cannot be used together with settings.
 
 `strumline listen song.mp3` saves a copy of the song with a click on every strum, so you can hear what it found.
 
@@ -154,6 +177,8 @@ Add `--check` to see the times, figures and colours without drawing. Finished pi
 1. **Listen.** strumline finds the beat, the strums and how hard the sound hits, and saves the timings next to the song.
 2. **Draw.** Each figure is a curve worked out from those timings and drawn with [Skia](https://skia.org).
 3. **Light.** The 3D scenes were photographed 40 times in Blender, each time lit by a different patch of the figure. For every frame, strumline adds those pictures in the figure's current colours on the graphics chip, so the light on the water or the trees really comes from the music.
+
+The rainy window and the star chart are not photographed: strumline draws them itself.
 
 In a scene, strumline also measures flicker, and tells you if too much of the picture flashes fast.
 
@@ -165,7 +190,7 @@ rm -rf ~/.local/bin/strumline ~/.claude/skills/glow-scenes ~/.cache/strumline ~/
 
 ## Contributing
 
-Bug reports are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains the code and how to test it.
+Bug reports are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains the code and how to test it, [TECH_DEBT.md](TECH_DEBT.md) lists the known problems, and [CHANGELOG.md](CHANGELOG.md) what is new.
 
 ## License
 
