@@ -2,7 +2,7 @@ use skia_safe::{Canvas, Color};
 use std::time::{Duration, Instant};
 use strumline::draw::Scene;
 use strumline::painter::{Painter, Picture};
-use strumline::video::{DRAFT, Size};
+use strumline::video::{DRAFT, Size, workers};
 
 /// A colour that tells the picture's number, after some work.
 struct Numbers(Duration);
@@ -77,7 +77,9 @@ fn a_very_slow_scene_is_even() {
     rising(&seen);
     let late: Vec<_> = seen.iter().filter(|(t, _)| *t > 2.0).collect();
     assert!(late.iter().all(|(t, n)| t - *n as f64 / 60.0 < 0.3), "{late:?}");
-    assert!(late.len() > 5 && late.windows(2).all(|w| w[1].0 - w[0].0 < 0.35), "{late:?}");
+    // The threads share the work. A small machine has only one, and cannot do better than a picture every half second.
+    let gap = f64::max(0.35, 0.5 / workers() as f64 + 0.2);
+    assert!(late.len() >= (3.0 / gap) as usize && late.windows(2).all(|w| w[1].0 - w[0].0 < gap), "{late:?}");
 }
 
 #[test]

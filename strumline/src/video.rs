@@ -36,7 +36,7 @@ pub fn picture(scene: &dyn Scene, t: f64, size: Size) -> Vec<u8> {
 }
 
 /// How many threads draw at once.
-pub(crate) fn workers() -> usize {
+pub fn workers() -> usize {
     std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(2).clamp(1, 8)
 }
 
