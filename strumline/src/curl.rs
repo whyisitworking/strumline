@@ -1,6 +1,6 @@
 //! One line that curls into a dragon curve as the music fills, and lets go again.
 use crate::curves::PER_SECOND;
-use crate::draw::{CENTRE, Curve, Pulse, Scene, darkness, ease, follow, halo, mix, neon, neon_outward, point, recent};
+use crate::draw::{CENTRE, Curve, Page, Pulse, Scene, darkness, ease, follow, halo, mix, neon, neon_outward, point, recent};
 use crate::look::Look;
 use crate::strums::Strum;
 use crate::timing::Timing;
@@ -16,7 +16,11 @@ const SLOW: f64 = 10.0;
 /// Camera positions a second.
 const CAMERA_RATE: f64 = 10.0;
 
+/// The height it takes at most, measured over whole songs.
+const NEEDS: f64 = 690.0;
+
 pub struct Curl {
+    page: Page,
     pulse: Pulse,
     /// How sharply every crease is folded, in degrees.
     angle: Curve,
@@ -53,6 +57,11 @@ fn smooth(values: &[f64], deviation: f64) -> Vec<f64> {
 }
 
 impl Curl {
+    /// Draws on a page of another shape.
+    pub fn on(self, page: Page) -> Curl {
+        Curl { page, ..self }
+    }
+
     pub fn from_timing(timing: &Timing, look: impl Into<Look>) -> Curl {
         let angles: Vec<f64> = timing.energy.iter().map(|e| fold(*e as f64)).collect();
         // It opens almost straight, and lets go at the end. A short song curls less, so that it never snaps shut.
@@ -67,6 +76,7 @@ impl Curl {
     pub fn new(strums: &[Strum], end: f64, angle: Curve, look: impl Into<Look>) -> Curl {
         let look = look.into();
         let mut curl = Curl {
+            page: Page::TALL,
             pulse: Pulse::new(strums, end),
             angle,
             lie: Box::new(|_| 0.0),
@@ -118,6 +128,7 @@ impl Curl {
 impl Scene for Curl {
     fn draw(&self, canvas: &Canvas, t: f64) {
         darkness(canvas);
+        self.page.enter(canvas, NEEDS);
         let (beat, glow) = (self.pulse.beat(t), self.pulse.glow(t));
         let zoom = 165.0 / (self.size)(t).exp() * (1.0 + 0.07 * beat);
         let (sin, cos) = (FRAC_PI_2 - (self.lie)(t) + 0.16 * (t * 0.13).sin()).sin_cos();

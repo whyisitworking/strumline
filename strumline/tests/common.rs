@@ -3,7 +3,7 @@ use skia_safe::{AlphaType, ColorType, Data, EncodedImageFormat, Image, ImageInfo
 use std::path::PathBuf;
 use strumline::circles::Circles;
 use strumline::curl::Curl;
-use strumline::draw::{Scene, ease, mix};
+use strumline::draw::{Page, Scene, ease, mix};
 use strumline::fern::Fern;
 use strumline::figure::Figure;
 use strumline::one_line::{Camera, OneLine};
@@ -145,19 +145,23 @@ fn song() -> Song {
 
 /// The figures as they were approved, each with the same song.
 pub fn approved(figure: &str) -> Box<dyn Scene> {
+    approved_on(figure, Page::TALL)
+}
+
+pub fn approved_on(figure: &str, page: Page) -> Box<dyn Scene> {
     let Song { strums, parts, end, bar } = song();
     match figure {
-        "unfurl" => approved_unfurl(&strums, parts, end),
-        "curl" => approved_curl(&strums, parts, end),
-        "fern" => Box::new(Fern::new(&strums, end, 0.0)),
-        "circles" => Box::new(Circles::new(&strums, end, bar * 6.0, 0.0)),
-        "ring" => approved_ring(strums, end),
-        "one-line" => Box::new(approved_line()),
+        "unfurl" => Box::new(approved_unfurl(&strums, parts, end).on(page)),
+        "curl" => Box::new(approved_curl(&strums, parts, end).on(page)),
+        "fern" => Box::new(Fern::new(&strums, end, 0.0).on(page)),
+        "circles" => Box::new(Circles::new(&strums, end, bar * 6.0, 0.0).on(page)),
+        "ring" => Box::new(approved_ring(strums, end).on(page)),
+        "one-line" => Box::new(approved_line().on(page)),
         other => panic!("there is no figure called {other}"),
     }
 }
 
-fn approved_unfurl(strums: &[Strum], parts: Vec<(String, f64, f64)>, end: f64) -> Box<dyn Scene> {
+fn approved_unfurl(strums: &[Strum], parts: Vec<(String, f64, f64)>, end: f64) -> Unfurl {
     let open = move |t: f64| {
         let (mut sum, mut weight) = (0.0, 0.0);
         for k in -6..=6 {
@@ -175,10 +179,10 @@ fn approved_unfurl(strums: &[Strum], parts: Vec<(String, f64, f64)>, end: f64) -
         }
         sum / weight
     };
-    Box::new(Unfurl::new(strums, end, Box::new(open), 0.0))
+    Unfurl::new(strums, end, Box::new(open), 0.0)
 }
 
-fn approved_curl(strums: &[Strum], parts: Vec<(String, f64, f64)>, end: f64) -> Box<dyn Scene> {
+fn approved_curl(strums: &[Strum], parts: Vec<(String, f64, f64)>, end: f64) -> Curl {
     let e: Vec<f64> = parts.iter().map(|p| p.1).collect();
     let keys = [
         (0.0, 3.0),
@@ -201,15 +205,15 @@ fn approved_curl(strums: &[Strum], parts: Vec<(String, f64, f64)>, end: f64) -> 
         Some(i) => mix(keys[i - 1].1, keys[i].1, ease((t - keys[i - 1].0) / (keys[i].0 - keys[i - 1].0))),
         None => 4.0,
     };
-    Box::new(Curl::new(strums, end, Box::new(angle), 0.0))
+    Curl::new(strums, end, Box::new(angle), 0.0)
 }
 
-fn approved_ring(strums: Vec<Strum>, end: f64) -> Box<dyn Scene> {
+fn approved_ring(strums: Vec<Strum>, end: f64) -> Ring {
     let mut song = timing(strums, end);
     // Waves of loudness that run around the ring.
     let frames = (end * frame_rate()) as usize;
     song.pitches = (0..frames).map(|i| std::array::from_fn(|k| 0.5 + 0.5 * (k as f32 * 0.3 + i as f32 * 0.02).sin())).collect();
-    Box::new(Ring::from_timing(&song, 0.0))
+    Ring::from_timing(&song, 0.0)
 }
 
 /// The song and camera of the approved sketch.

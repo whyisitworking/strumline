@@ -7,7 +7,7 @@ use strumline::audio::{Part, decode, encode_m4a, fade_cuts, parse_time};
 use strumline::circles::Circles;
 use strumline::clicks::add_clicks;
 use strumline::curl::Curl;
-use strumline::draw::Scene;
+use strumline::draw::{Page, Scene};
 use strumline::fern::Fern;
 use strumline::film::Film;
 use strumline::flicker::LIMIT;
@@ -140,7 +140,6 @@ fn shape(settings: &Group, scene: bool, draft: bool) -> Result<(Size, String)> {
         (None, None) => normal,
         _ => bail!("width and height go together. For example: width=1920 height=1080"),
     };
-    ensure!(scene || !settings.contains_key("width"), "width and height need a scene for now. For example: scene=lake");
     let mut label = if size == normal { String::new() } else { format!("-{}x{}", size.width, size.height) };
     if let Some(value) = settings.get("fps") {
         size.fps = fps(value)?;
@@ -318,17 +317,19 @@ fn main() -> Result<()> {
     let (part, mut timing) = hear(&song, &cli.hearing)?;
     let moments = moments(&cli.still, &part, timing.end)?;
     (timing.punch, timing.pitches) = loudness::hear(&decode(&song, RATE, 1, &part)?);
+    // In a scene, the figure keeps its own page and the scene has the shape of the video.
+    let page = if place.is_some() { Page::TALL } else { Page::of(size) };
     let scene: Box<dyn Scene> = match visual {
-        Visual::Unfurl => Box::new(Unfurl::from_timing(&timing, look)),
-        Visual::Curl => Box::new(Curl::from_timing(&timing, look)),
-        Visual::OneLine => Box::new(OneLine::from_timing(&timing, look)?),
-        Visual::Fern => Box::new(Fern::from_timing(&timing, look)),
-        Visual::Circles => Box::new(Circles::from_timing(&timing, look)),
-        Visual::Ring => Box::new(Ring::from_timing(&timing, look)),
+        Visual::Unfurl => Box::new(Unfurl::from_timing(&timing, look).on(page)),
+        Visual::Curl => Box::new(Curl::from_timing(&timing, look).on(page)),
+        Visual::OneLine => Box::new(OneLine::from_timing(&timing, look)?.on(page)),
+        Visual::Fern => Box::new(Fern::from_timing(&timing, look).on(page)),
+        Visual::Circles => Box::new(Circles::from_timing(&timing, look).on(page)),
+        Visual::Ring => Box::new(Ring::from_timing(&timing, look).on(page)),
     };
     if cli.preview {
         let title = format!("{} - {}", song.file_stem().unwrap_or_default().display(), visual.name());
-        return play(&*scene, timing.end, &title, |rate| sound(&song, &part, rate));
+        return play(&*scene, timing.end, size, &title, |rate| sound(&song, &part, rate));
     }
     let film: Box<dyn Film> = match place {
         Some(place) => {

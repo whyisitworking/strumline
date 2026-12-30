@@ -222,7 +222,7 @@ fn mistakes_are_explained_before_anything_is_drawn() {
             &["width=200", "height=200", "song.mp3", "scene=lake"],
             "width=200 cannot be used. Write an even number from 240 to 3840, for example width=1920".into(),
         ),
-        (&["width=1080", "height=1080", "song.mp3"], "width and height need a scene for now. For example: scene=lake".into()),
+        (&["height=1080", "song.mp3"], "width and height go together. For example: width=1920 height=1080".into()),
         (&["song.mp3", "scene=lake", "--preview"], "Scenes cannot be played in a window yet. Leave out --preview.".into()),
         (&["fps=60", "song.mp3", "--draft"], "--draft is always 30 pictures a second. Leave out fps=60 or --draft.".into()),
         (&["song.mp3", "two.mp3"], "Playlists are not ready yet. Give one song.".into()),
@@ -281,7 +281,25 @@ fn scenes_and_stills_get_their_own_names() {
     good(&["song.m4a", "--still", "0:01,0:02.5"]);
     // Times count from the start of the song.
     good(&["song.m4a", "--from", "0:01", "--still", "0:02"]);
-    assert_eq!(files(".png"), ["song-0m01-end-ring-0m02.png", "song-ring-0m01.png", "song-ring-0m02.500.png"]);
+    // The usual size needs no name, a wide one never replaces it.
+    good(&["width=1080", "height=1920", "song.m4a", "--still", "0:01"]);
+    good(&["width=1920", "height=1080", "song.m4a", "--still", "0:01"]);
+    good(&["width=250", "height=250", "song.m4a", "visual=fern", "--still", "0:01", "--draft"]);
+    assert_eq!(
+        files(".png"),
+        [
+            "song-0m01-end-ring-0m02.png",
+            "song-fern-250x250-draft-0m01.png",
+            "song-ring-0m01.png",
+            "song-ring-0m02.500.png",
+            "song-ring-1920x1080-0m01.png"
+        ]
+    );
+    let size = |name: &str| {
+        let reader = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(dir.join(name)).unwrap())).read_info().unwrap();
+        (reader.info().width, reader.info().height)
+    };
+    assert_eq!((size("song-ring-1920x1080-0m01.png"), size("song-fern-250x250-draft-0m01.png")), ((1920, 1080), (124, 124)));
     if strumline::stage::gpu::Gpu::new().is_err() {
         return;
     }
@@ -299,10 +317,6 @@ fn scenes_and_stills_get_their_own_names() {
     let all = files(".png");
     assert!(all.contains(&"song-ring-lake-0m01.png".into()), "{all:?}");
     assert!(all.contains(&"song-ring-ember-star-chart-size1.2-x0.3-480x270-0m01.png".into()), "{all:?}");
-    let size = |name: &str| {
-        let reader = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(dir.join(name)).unwrap())).read_info().unwrap();
-        (reader.info().width, reader.info().height)
-    };
     assert_eq!((size("song-ring-0m01.png"), size("song-ring-lake-0m01.png")), ((1080, 1920), (1920, 1080)));
 }
 

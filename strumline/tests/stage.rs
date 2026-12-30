@@ -332,3 +332,39 @@ fn a_size_that_is_too_large_is_explained() {
     let stage = Stage::new(Place::Hall, figure(), 1.0, square, Wish { size: 4.0, x: None, y: None }).unwrap();
     assert_eq!(stage.picture(0.5, square).len(), 3840 * 3840 * 4);
 }
+
+#[test]
+fn every_scene_can_have_any_size() {
+    if gpu().is_none() {
+        return;
+    }
+    let try_all = |place: Place| {
+        for size in [size(240, 3840), size(3840, 240), size(1080, 1080), size(3840, 2160)] {
+            let figure = Box::new(Block { place: Rect::from_ltrb(100.0, 200.0, 440.0, 700.0), until: 1e9 });
+            let picture = Stage::new(place, figure, 1.0, size, Wish::default()).unwrap().without_grain().picture(0.5, size);
+            let (w, h) = (size.width as usize, size.height as usize);
+            let name = format!("{} at {w} x {h}", place.name());
+            assert_eq!(picture.len(), w * h * 4, "{name}");
+            let light = |x: usize, y: usize| picture[(y * w + x) * 4..][..3].iter().map(|v| *v as u64).sum::<u64>();
+            let row = |y: usize| (0..w).map(|x| light(x, y)).sum::<u64>();
+            let column = |x: usize| (0..h).map(|y| light(x, y)).sum::<u64>();
+            let average = (0..h).map(row).sum::<u64>() as f64 / (w * h * 3) as f64;
+            println!("{name}: {average:.1} on average");
+            assert!(average > 4.0, "{name} is dark");
+            // A gap would be a black line beside the scene.
+            for (edge, at, inside) in [
+                ("top", row(0), row(8)),
+                ("bottom", row(h - 1), row(h - 9)),
+                ("left", column(0), column(8)),
+                ("right", column(w - 1), column(w - 9)),
+            ] {
+                assert!(at * 2 >= inside, "{name}: {at} at the {edge}, {inside} beside it");
+            }
+        }
+    };
+    std::thread::scope(|scope| {
+        for place in Place::ALL {
+            scope.spawn(move || try_all(place));
+        }
+    });
+}

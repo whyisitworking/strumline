@@ -1,6 +1,6 @@
 //! Pictures and sound in, a finished MP4 out.
 use crate::audio::{file_url, start};
-use crate::draw::{Scene, WIDTH};
+use crate::draw::{SHORT, Scene};
 use crate::film::Film;
 use crate::flicker::{Flicker, Watch, squares};
 use anyhow::{Context, Result, bail};
@@ -26,13 +26,13 @@ pub const SCENE: Size = Size { width: 1920, height: 1080, fps: 60 };
 /// Samples a second in the sound of a video, which has two channels.
 pub const SOUND_RATE: u32 = 48_000;
 
-/// One picture, as rows of blue, green, red and an unused byte.
+/// One picture, in the size of the page that the figure is on or any other of that shape. It comes as rows of blue, green, red and an unused byte.
 pub fn picture(scene: &(impl Scene + ?Sized), t: f64, size: Size) -> Vec<u8> {
     let row = size.width as usize * 4;
     let mut pixels = vec![0; row * size.height as usize];
     let info = ImageInfo::new((size.width, size.height), ColorType::BGRA8888, AlphaType::Premul, None);
     let mut surface = surfaces::wrap_pixels(&info, &mut pixels, row, None).expect("the buffer has the right size");
-    let scale = size.width as f32 / WIDTH as f32;
+    let scale = size.width.min(size.height) as f32 / SHORT as f32;
     surface.canvas().scale((scale, scale));
     scene.draw(surface.canvas(), t);
     drop(surface);
