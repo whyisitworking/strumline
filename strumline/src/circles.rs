@@ -31,6 +31,12 @@ impl Circles {
         Circles { page, ..self }
     }
 
+    /// Answers the strums with this many times the light.
+    pub fn glowing(mut self, glow: f64) -> Circles {
+        self.pulse.lift = glow;
+        self
+    }
+
     /// Flowers of about 23 seconds, of which the last closes as the song ends.
     pub fn from_timing(timing: &Timing, look: impl Into<Look>) -> Circles {
         let fewer = (timing.end / 23.0).floor().max(1.0);
@@ -83,7 +89,8 @@ impl Scene for Circles {
         let swell = (1.0 + 0.06 * beat) as f32;
         canvas.save();
         canvas.translate(point(CENTRE)).scale((swell, swell)).translate(-point(CENTRE));
-        halo(canvas, CENTRE, 40.0 + 60.0 * beat, self.light, 0.05 + 0.5 * beat);
+        let flash = self.pulse.flash(t);
+        halo(canvas, CENTRE, 40.0 + 60.0 * flash, self.light, 0.05 + 0.5 * flash);
         // Points at fixed moments in the song, so the finished curve holds perfectly still behind the light.
         let gap = self.flower * 0.98 / TRAIL as f64;
         // After the song the flower stays whole.
@@ -112,7 +119,7 @@ impl Scene for Circles {
             let age = t - time;
             let mut path = PathBuilder::new();
             path.add_circle(point(self.tip(time)), (3.0 + 52.0 * bright * (1.0 - (-age * 4.0).exp())) as f32, PathDirection::CW);
-            neon(canvas, &path.detach(), self.ring, bright * (-age * 1.7).exp() * 0.7, 1.2);
+            neon(canvas, &path.detach(), self.ring, bright * self.pulse.lift * (-age * 1.7).exp() * 0.7, 1.2);
         }
         let (wheels, glow) = (self.wheels(t), self.pulse.glow(t));
         let mut path = PathBuilder::new();

@@ -94,6 +94,8 @@ pub struct Pulse {
     pub hits: Vec<(f64, f64)>,
     /// The strong strums, at least a third of a second apart, so that each travelling light can be followed.
     pub accents: Vec<(f64, f64)>,
+    /// How strongly the light answers the strums. 1 is normal, 0 is a steady light. Movement does not change.
+    pub lift: f64,
     glow: Vec<f64>,
     sway: Vec<f64>,
     beat: Vec<f64>,
@@ -142,16 +144,21 @@ impl Pulse {
         let sway = running_average(&running_average(&envelope(&raw, n, 0.03, 0.25)));
         let beat = envelope(&hits, n, 0.025, 0.12);
         let way = way(&beat, end);
-        Pulse { glow: envelope(&hits, n, 0.012, 0.2), hits, accents, sway, beat, way, end }
+        Pulse { glow: envelope(&hits, n, 0.012, 0.2), hits, accents, lift: 1.0, sway, beat, way, end }
     }
 
     pub fn glow(&self, t: f64) -> f64 {
-        self.eased(&self.glow, t)
+        self.eased(&self.glow, t) * self.lift
     }
 
     /// A short push on every strum, for movement.
     pub fn beat(&self, t: f64) -> f64 {
         self.eased(&self.beat, t)
+    }
+
+    /// The same push, for light.
+    pub fn flash(&self, t: f64) -> f64 {
+        self.beat(t) * self.lift
     }
 
     /// The moment a steady light would be where this one is: it runs on every strum and nearly rests in between.

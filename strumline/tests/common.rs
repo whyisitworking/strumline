@@ -152,13 +152,18 @@ pub fn timing(strums: Vec<Strum>, end: f64) -> Timing {
 
 /// A figure as the program makes it from the timings of a song.
 pub fn figure(name: &str, song: &Timing, look: impl Into<Look>) -> Box<dyn Scene> {
+    glowing(name, song, look, 1.0)
+}
+
+/// The same, with its answer to the strums this many times as bright.
+pub fn glowing(name: &str, song: &Timing, look: impl Into<Look>, glow: f64) -> Box<dyn Scene> {
     match name {
-        "unfurl" => Box::new(Unfurl::from_timing(song, look)),
-        "curl" => Box::new(Curl::from_timing(song, look)),
-        "fern" => Box::new(Fern::from_timing(song, look)),
-        "circles" => Box::new(Circles::from_timing(song, look)),
-        "ring" => Box::new(Ring::from_timing(song, look)),
-        "one-line" => Box::new(OneLine::from_timing(song, look).unwrap()),
+        "unfurl" => Box::new(Unfurl::from_timing(song, look).glowing(glow)),
+        "curl" => Box::new(Curl::from_timing(song, look).glowing(glow)),
+        "fern" => Box::new(Fern::from_timing(song, look).glowing(glow)),
+        "circles" => Box::new(Circles::from_timing(song, look).glowing(glow)),
+        "ring" => Box::new(Ring::from_timing(song, look).glowing(glow)),
+        "one-line" => Box::new(OneLine::from_timing(song, look).unwrap().glowing(glow)),
         other => panic!("there is no figure called {other}"),
     }
 }

@@ -1,8 +1,9 @@
 //! In a playlist a figure is also seen before its song starts and after it ends. There it rests.
 mod common;
-use common::{FIGURES, average, difference, figure, strums, timing};
+use common::{FIGURES, average, difference, figure, glowing, strums, timing};
 use strumline::draw::{Pulse, Scene};
 use strumline::spectrum::frame_rate;
+use strumline::strums::Strum;
 use strumline::timing::Timing;
 use strumline::video::{DRAFT, picture};
 
@@ -124,5 +125,46 @@ fn the_glow_eases_out_after_the_end() {
             assert!(at(&pulse, end + 3.0) < 0.001);
         }
         assert_eq!((pulse.glow(-1.0), pulse.beat(-1.0)), (0.0, 0.0));
+    }
+}
+
+/// Two seconds between strong strums, so that each one flashes alone.
+fn slow_song() -> Timing {
+    let hits: Vec<f64> = (0..100).map(|i| 1.0 + i as f64 * 2.0).collect();
+    let end = 202.0;
+    let mut song = timing(hits.iter().map(|t| Strum(*t, 0.9)).collect(), end);
+    let frames = (end * frame_rate()) as usize + 1;
+    let since = |t: f64| hits.iter().rev().find(|h| **h <= t).map_or(9.0, |h| t - h);
+    song.punch = (0..frames).map(|i| (-since(i as f64 / frame_rate()) / 0.13).exp() as f32).collect();
+    song.pitches = song.punch.iter().map(|p| [*p; 96]).collect();
+    song
+}
+
+/// The moment of a strum in the middle of that song.
+const STRUM: f64 = 101.0;
+
+#[test]
+fn glow_changes_how_bright_a_strum_is() {
+    let song = slow_song();
+    for name in FIGURES {
+        let [none, some, more] = [0.0, 1.0, 2.0].map(|glow| average(&picture(&*glowing(name, &song, 0.0, glow), STRUM + 0.05, DRAFT)));
+        println!("{name}: light {none:.3}, {some:.3}, {more:.3}");
+        assert!(none < some * 0.95 && some * 1.05 < more, "{name}: {none}, {some}, {more}");
+    }
+}
+
+#[test]
+fn without_glow_a_strum_does_not_flash() {
+    let song = slow_song();
+    for name in FIGURES {
+        let flash = |glow: f64| {
+            let figure = glowing(name, &song, 0.0, glow);
+            let [before, after] = [-0.02, 0.05].map(|d| average(&picture(&*figure, STRUM + d, DRAFT)));
+            (after - before).abs()
+        };
+        let (still, usual) = (flash(0.0), flash(1.0));
+        println!("{name}: a strum changes the light by {still:.3}, usually {usual:.3}");
+        // The bars of the ring still grow, and that alone is a fifth of its change here.
+        assert!(still < usual / 4.0, "{name}: {still}, usually {usual}");
     }
 }

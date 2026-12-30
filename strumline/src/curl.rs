@@ -62,6 +62,12 @@ impl Curl {
         Curl { page, ..self }
     }
 
+    /// Answers the strums with this many times the light.
+    pub fn glowing(mut self, glow: f64) -> Curl {
+        self.pulse.lift = glow;
+        self
+    }
+
     pub fn from_timing(timing: &Timing, look: impl Into<Look>) -> Curl {
         let angles: Vec<f64> = timing.energy.iter().map(|e| fold(*e as f64)).collect();
         // It opens almost straight, and lets go at the end. A short song curls less, so that it never snaps shut.
@@ -161,7 +167,7 @@ impl Scene for Curl {
             if head <= 0.0 || from > to {
                 continue;
             }
-            let fade = bright * (1.0 - 0.55 * (head / middle as f64).min(1.0));
+            let fade = bright * self.pulse.lift * (1.0 - 0.55 * (head / middle as f64).min(1.0));
             let mut path = PathBuilder::new();
             (from..=to).for_each(|j| piece(&mut path, middle + j, j == from));
             (from..=to).for_each(|j| piece(&mut path, middle - to + (j - from), j == from));

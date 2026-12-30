@@ -29,6 +29,12 @@ impl Ring {
         Ring { page, ..self }
     }
 
+    /// Answers the strums with this many times the light.
+    pub fn glowing(mut self, glow: f64) -> Ring {
+        self.pulse.lift = glow;
+        self
+    }
+
     pub fn from_timing(timing: &Timing, look: impl Into<Look>) -> Ring {
         let look = look.into();
         let [bar, hot, cloud] = [(0xff5a3c, 0.0), (0xffc9a8, 1.0), (0xff2a1a, 0.5)].map(|(c, place)| look.colour(c, place));
@@ -47,6 +53,7 @@ impl Scene for Ring {
         darkness(canvas);
         self.page.enter(canvas, SHORT);
         let (beat, glow) = (self.pulse.beat(t), self.pulse.glow(t));
+        let (flash, lift) = (self.pulse.flash(t), self.pulse.lift);
         let radius = RADIUS * (1.0 + 0.05 * beat);
         // Anticlockwise from the upper left, over the bottom, to the upper right.
         let way = |k: f64| -FRAC_PI_2 - TAU * mix(OPEN / 2.0, 1.0 - OPEN / 2.0, k / (PITCHES - 1) as f64);
@@ -64,7 +71,7 @@ impl Scene for Ring {
             let late = (0..CLOUD).map(|j| self.loud(k + j, moment - 0.12) * left).sum::<f64>() / CLOUD as f64;
             let v = (bars.iter().sum::<f64>() / CLOUD as f64).max(0.7 * late);
             let middle = way(k as f64 + (CLOUD - 1) as f64 / 2.0);
-            halo(canvas, on(middle, radius + 26.0 + 40.0 * v), 50.0 + 80.0 * v, self.cloud, 0.45 * v);
+            halo(canvas, on(middle, radius + 26.0 + 40.0 * v), 50.0 + 80.0 * v, self.cloud, 0.45 * v * lift);
         }
         let mut outer = PathBuilder::new();
         outer.add_circle(point(CENTRE), (radius * 1.38) as f32, PathDirection::CW);
@@ -74,10 +81,10 @@ impl Scene for Ring {
             let mut path = PathBuilder::new();
             path.move_to(point(on(a, radius - 3.0 - 30.0 * v))).line_to(point(on(a, radius + 3.0 + 52.0 * v)));
             let path = path.detach();
-            neon(canvas, &path, self.bar, 0.35 + 0.65 * v, 2.4);
-            stroke(canvas, &path, self.hot, 0.8 * v * v, 1.6);
+            neon(canvas, &path, self.bar, 0.35 + 0.65 * v * lift, 2.4);
+            stroke(canvas, &path, self.hot, 0.8 * v * v * lift, 1.6);
         }
-        halo(canvas, CENTRE, 40.0 + 70.0 * beat, self.bar, 0.12 + 0.6 * glow);
-        halo(canvas, CENTRE, 10.0 + 10.0 * beat, self.hot, 0.6 + 0.4 * glow);
+        halo(canvas, CENTRE, 40.0 + 70.0 * flash, self.bar, 0.12 + 0.6 * glow);
+        halo(canvas, CENTRE, 10.0 + 10.0 * flash, self.hot, 0.6 + 0.4 * glow);
     }
 }

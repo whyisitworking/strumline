@@ -46,6 +46,12 @@ impl Fern {
         Fern { page, ..self }
     }
 
+    /// Answers the strums with this many times the light.
+    pub fn glowing(mut self, glow: f64) -> Fern {
+        self.pulse.lift = glow;
+        self
+    }
+
     pub fn from_timing(timing: &Timing, look: impl Into<Look>) -> Fern {
         Fern { pulse: Pulse::hear(timing), ..Fern::new(&timing.strums, timing.end, look) }
     }
@@ -104,12 +110,14 @@ impl Scene for Fern {
             let mut path = PathBuilder::new();
             curl(&mut path, p, ahead - q - 0.35, length, roll, 17, ease((r - 100.0) / 30.0));
             let born = (-age * 1.8).exp();
+            // Its light, while the width of its lines stays.
+            let fresh = born * self.pulse.lift;
             let place = (q / 22.0).min(1.0);
-            let tint = self.look.hsl(mix(56.0, 165.0, place), 0.9, 0.62 + 0.22 * born, place);
-            neon(canvas, &path.detach(), tint, 0.34 + 0.5 * born + 0.6 * self.pulse.glow(t - q * 0.03), 1.2 + r * 0.0022 + born);
+            let tint = self.look.hsl(mix(56.0, 165.0, place), 0.9, (0.62 + 0.22 * fresh).min(1.0), place);
+            neon(canvas, &path.detach(), tint, 0.34 + 0.5 * fresh + 0.6 * self.pulse.glow(t - q * 0.03), 1.2 + r * 0.0022 + born);
         }
-        let beat = self.pulse.beat(t);
-        halo(canvas, CENTRE, 44.0 + 66.0 * beat, self.light, 0.05 + 0.65 * beat);
+        let flash = self.pulse.flash(t);
+        halo(canvas, CENTRE, 44.0 + 66.0 * flash, self.light, 0.05 + 0.65 * flash);
         let (at, glow) = (behind(0.0).1, self.pulse.glow(t));
         halo(canvas, at, 28.0 + 42.0 * glow, self.light, 0.6 + 0.4 * glow);
         halo(canvas, at, 10.0 + 7.0 * glow, Color4f::new(1.0, 1.0, 1.0, 1.0), 1.0);

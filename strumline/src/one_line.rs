@@ -106,6 +106,12 @@ impl OneLine {
         OneLine { page, ..self }
     }
 
+    /// Answers the strums with this many times the light.
+    pub fn glowing(mut self, glow: f64) -> OneLine {
+        self.pulse.lift = glow;
+        self
+    }
+
     pub fn from_timing(timing: &Timing, look: impl Into<Look>) -> Result<OneLine> {
         // Strums too close to tell apart turn one corner together.
         let mut timing = timing.clone();
@@ -333,7 +339,7 @@ impl Scene for OneLine {
             let centre = view.spot(self.light(along, Some(&view)));
             let radius = (6.0 + 46.0 * (1.0 - (-since * 4.0).exp())) * bright * (view.zoom / 34.0).clamp(0.45, 1.3);
             let ring = Path::circle(point(centre), radius as f32, None);
-            neon(canvas, &ring, hot, bright * (-since * 4.5).exp() * 0.8, 1.3);
+            neon(canvas, &ring, hot, bright * self.pulse.lift * (-since * 4.5).exp() * 0.8, 1.3);
         }
 
         let at = view.spot(self.light(view.along, Some(&view)));

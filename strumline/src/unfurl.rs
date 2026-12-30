@@ -32,6 +32,12 @@ impl Unfurl {
         Unfurl { page, ..self }
     }
 
+    /// Answers the strums with this many times the light.
+    pub fn glowing(mut self, glow: f64) -> Unfurl {
+        self.pulse.lift = glow;
+        self
+    }
+
     pub fn from_timing(timing: &Timing, look: impl Into<Look>) -> Unfurl {
         let energy = timing.energy.iter().map(|e| *e as f64).collect();
         Unfurl { pulse: Pulse::hear(timing), ..Unfurl::new(&timing.strums, timing.end, follow(energy, PER_SECOND), look) }
@@ -100,7 +106,7 @@ impl Scene for Unfurl {
                     let [x, y] = on(to);
                     beads.move_to(point([x, y])).line_to(point([x + 0.01, y]));
                 }
-                let strength = bright * 0.84f64.powi(d as i32);
+                let strength = bright * self.pulse.lift * 0.84f64.powi(d as i32);
                 neon(canvas, &comet.detach(), self.colours[d], strength * 0.95, width * 1.5);
                 if head < 1.0 {
                     stroke(canvas, &beads.detach(), self.bead, strength, width * 2.6);
