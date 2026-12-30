@@ -149,7 +149,7 @@ Settings describe the video, and are written `name=value`. With one song, those 
 | `x=0.4 y=0.5` | In a scene, where the middle of the figure is: 0 is the left or top edge, 1 the right or bottom |
 | `light=0.6` | In a scene, how brightly the figure lights it, from 0.3 to 2. 1 is normal. The figure itself stays as bright as it is |
 | `haze=1.5` | In a scene, how much mist there is, from 0 for clear air to 2. 1 is normal. The star chart has none |
-| `glow=0.5` | How much the figure brightens on each strum, from 0 for a steady light to 2. 1 is normal. It moves the same. In the lake, forest, hall and desert, a high value makes the quiet moments darker instead of the loud ones brighter |
+| `glow=0.5` | How much the figure brightens on each strum, from 0 for a steady light to 1.5. 1 is normal. It moves the same. In the lake, forest, hall and desert, a high value makes the quiet moments darker instead of the loud ones brighter |
 | `part=0:20-0:50` | Use only this part of the song. `part=0:20-end` goes to its end |
 | `strums=guitar.wav` | Find the strums in a separate track of the same song |
 | `join=6` | With several songs, the seconds of change into this song, from 1 to 10. Normally 4. The sound of the songs does not overlap |

@@ -81,7 +81,7 @@ pub fn number(name: &str, value: &str) -> Result<f64> {
         "size" => ("a number", 0.1, 4.0, "1.2"),
         "light" => ("a number", 0.3, 2.0, "0.6"),
         "haze" => ("a number", 0.0, 2.0, "1.5"),
-        "glow" => ("a number", 0.0, 2.0, "0.5"),
+        "glow" => ("a number", 0.0, 1.5, "0.5"),
         "join" => ("a number", 1.0, 10.0, "4"),
         "width" => ("an even number", 240.0, 3840.0, "1920"),
         "height" => ("an even number", 240.0, 3840.0, "1080"),

@@ -214,8 +214,9 @@ fn mistakes_are_explained_before_anything_is_drawn() {
         (&["song.mp3", "haze=0"], "haze needs a scene. For example: strumline \"song.mp3\" scene=lake haze=0".into()),
         (&["song.mp3", "scene=lake", "light=0.2"], "light=0.2 cannot be used. Write a number from 0.3 to 2, for example light=0.6".into()),
         (&["song.mp3", "scene=lake", "haze=2.1"], "haze=2.1 cannot be used. Write a number from 0 to 2, for example haze=1.5".into()),
-        (&["song.mp3", "glow=-1"], "glow=-1 cannot be read. Write a number from 0 to 2, for example glow=0.5".into()),
-        (&["song.mp3", "glow="], "glow= cannot be read. Write a number from 0 to 2, for example glow=0.5".into()),
+        (&["song.mp3", "glow=-1"], "glow=-1 cannot be read. Write a number from 0 to 1.5, for example glow=0.5".into()),
+        (&["song.mp3", "glow=2"], "glow=2 cannot be used. Write a number from 0 to 1.5, for example glow=0.5".into()),
+        (&["song.mp3", "glow="], "glow= cannot be read. Write a number from 0 to 1.5, for example glow=0.5".into()),
         // On black it can be used, and then listening is what fails.
         (&["song.mp3", "glow=0"], ALL_RIGHT.into()),
         (&["fps=24", "song.mp3"], "fps=24 cannot be used. Write fps=60 or fps=30".into()),
@@ -276,11 +277,11 @@ fn numbers_have_one_way_to_be_written() {
     for wrong in ["", ".8", "8.", "+1", "-1", "1e3", "inf", "NaN", "1,2", " 1", "1.2.3", "0.09", "4.1", "１"] {
         assert!(number("size", wrong).is_err(), "{wrong}");
     }
-    for (name, low, high) in [("light", 0.3, 2.0), ("haze", 0.0, 2.0), ("glow", 0.0, 2.0)] {
+    for (name, low, high) in [("light", 0.3, 2.0), ("haze", 0.0, 2.0), ("glow", 0.0, 1.5)] {
         for value in [low, 1.0, high] {
             assert_eq!(number(name, &value.to_string()).unwrap(), value, "{name}");
         }
-        assert!(number(name, &(low - 0.1).to_string()).is_err() && number(name, "2.01").is_err(), "{name}");
+        assert!(number(name, &(low - 0.1).to_string()).is_err() && number(name, &(high + 0.01).to_string()).is_err(), "{name}");
     }
     assert_eq!((number("x", "0").unwrap(), number("y", "1").unwrap()), (0.0, 1.0));
     assert_eq!((number("width", "240").unwrap(), number("height", "3840").unwrap()), (240.0, 3840.0));
