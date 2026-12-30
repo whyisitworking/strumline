@@ -1,5 +1,5 @@
 //! Pictures and sound in, a finished MP4 out.
-use crate::audio::{Leftover, file_url, start};
+use crate::audio::{Leftover, complaints, file_url, start};
 use crate::bright::{encoded, ordinary};
 use crate::draw::{SHORT, Scene};
 use crate::film::Film;
@@ -7,7 +7,7 @@ use crate::flicker::{Flicker, Watch, squares};
 use anyhow::{Context, Result, bail};
 use skia_safe::{AlphaType, ColorType, ImageInfo, surfaces};
 use std::fs::{File, TryLockError};
-use std::io::{Error, Read, Write};
+use std::io::{Error, Write};
 use std::ops::Range;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -180,17 +180,13 @@ fn write(
             .stderr(Stdio::piped()),
     )?;
     let mut pipe = child.stdin.take().expect("stdin was piped");
-    let mut errors = child.stderr.take().expect("stderr was piped");
+    let errors = child.stderr.take().expect("stderr was piped");
     let (first, frames) = (frames.start, frames.len());
     let workers = workers();
     // Each worker draws every nth frame, and waits when it is two ahead, so frames arrive in order.
     let mut watch = Watch::new(size.fps);
     let (sent, why) = std::thread::scope(|scope| {
-        let listener = scope.spawn(move || {
-            let mut why = vec![];
-            let _ = errors.read_to_end(&mut why);
-            String::from_utf8_lossy(&why).trim().to_owned()
-        });
+        let listener = scope.spawn(|| complaints(errors));
         let (lanes, artists): (Vec<_>, Vec<_>) = (0..workers)
             .map(|w| {
                 let (give, take) = sync_channel(2);

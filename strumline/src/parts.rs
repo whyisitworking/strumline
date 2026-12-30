@@ -1,10 +1,11 @@
 //! The folder of kept pieces, and joining them into one video.
-use crate::audio::{Leftover, file_url, start};
+use crate::audio::{Leftover, complaints, file_url, start};
+use crate::timing::hash;
 use crate::video::SOUND_RATE;
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use std::fs::{File, TryLockError};
-use std::io::{self, BufWriter, ErrorKind, Read, Write};
+use std::io::{self, BufWriter, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -129,13 +130,9 @@ impl Parts {
                 .stderr(Stdio::piped()),
         )?;
         let mut pipe = Pipe { to: BufWriter::new(child.stdin.take().expect("stdin was piped")), broken: false };
-        let mut errors = child.stderr.take().expect("stderr was piped");
+        let errors = child.stderr.take().expect("stderr was piped");
         std::thread::scope(|scope| {
-            let listener = scope.spawn(move || {
-                let mut why = vec![];
-                let _ = errors.read_to_end(&mut why);
-                String::from_utf8_lossy(&why).trim().to_owned()
-            });
+            let listener = scope.spawn(|| complaints(errors));
             let sent = sound(&mut pipe).and_then(|()| Ok(pipe.flush()?));
             // When the sound itself failed, ffmpeg must not finish a video with what it has.
             if sent.is_err() && !pipe.broken {
@@ -156,9 +153,7 @@ impl Parts {
 
 /// A name for everything that decides what a piece looks like: 16 hex digits.
 pub fn key(recipe: &impl Serialize) -> Result<String> {
-    // FNV-1a, as for the fingerprint of a song.
-    let hash = serde_json::to_vec(recipe)?.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x100_0000_01b3));
-    Ok(format!("{hash:016x}"))
+    Ok(hash(&serde_json::to_vec(recipe)?))
 }
 
 /// Free space on the disk that holds `folder`, in bytes.
