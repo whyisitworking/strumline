@@ -6,6 +6,7 @@ struct View {
     // Pixels of the frame for each unit, how far the picture is pushed in, and how far the two layers of mist have moved.
     scale: f32, push: f32, mist: vec2f,
     // How brightly the figure lights the scene, and how much mist there is. 1 is normal. The rest is not used.
+    // The scenes multiply their own numbers with these, so that 1 keeps the pictures as they were, also in the rounding.
     mood: vec4f,
 }
 

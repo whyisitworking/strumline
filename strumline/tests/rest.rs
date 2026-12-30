@@ -128,14 +128,14 @@ fn the_glow_eases_out_after_the_end() {
     }
 }
 
-/// Two seconds between strong strums, so that each one flashes alone.
-fn slow_song() -> Timing {
+/// Two seconds between strong strums, so that each one flashes alone. Its sound dies away in about `fall` seconds.
+fn slow_song(fall: f64) -> Timing {
     let hits: Vec<f64> = (0..100).map(|i| 1.0 + i as f64 * 2.0).collect();
     let end = 202.0;
     let mut song = timing(hits.iter().map(|t| Strum(*t, 0.9)).collect(), end);
     let frames = (end * frame_rate()) as usize + 1;
     let since = |t: f64| hits.iter().rev().find(|h| **h <= t).map_or(9.0, |h| t - h);
-    song.punch = (0..frames).map(|i| (-since(i as f64 / frame_rate()) / 0.13).exp() as f32).collect();
+    song.punch = (0..frames).map(|i| (-since(i as f64 / frame_rate()) / fall).exp() as f32).collect();
     song.pitches = song.punch.iter().map(|p| [*p; 96]).collect();
     song
 }
@@ -145,7 +145,7 @@ const STRUM: f64 = 101.0;
 
 #[test]
 fn glow_changes_how_bright_a_strum_is() {
-    let song = slow_song();
+    let song = slow_song(0.13);
     for name in FIGURES {
         let [none, some, more] = [0.0, 1.0, 2.0].map(|glow| average(&picture(&*glowing(name, &song, 0.0, glow), STRUM + 0.05, DRAFT)));
         println!("{name}: light {none:.3}, {some:.3}, {more:.3}");
@@ -155,9 +155,8 @@ fn glow_changes_how_bright_a_strum_is() {
 
 #[test]
 fn without_glow_a_strum_does_not_flash() {
-    let song = slow_song();
+    let song = slow_song(0.13);
     for name in FIGURES {
-        // Travelling lights and small rings are at their largest long after the strum.
         let flash = |glow: f64| {
             let figure = glowing(name, &song, 0.0, glow);
             let light = |d: f64| average(&picture(&*figure, STRUM + d, DRAFT));
@@ -174,7 +173,7 @@ fn without_glow_a_strum_does_not_flash() {
 
 #[test]
 fn glow_does_not_change_movement() {
-    let song = slow_song();
+    let song = slow_song(0.13);
     let usual = Pulse::hear(&song);
     for lift in [0.0, 2.0] {
         let mut pulse = Pulse::hear(&song);
@@ -183,5 +182,16 @@ fn glow_does_not_change_movement() {
             assert_eq!((pulse.beat(t), pulse.sway(t), pulse.way(t)), (usual.beat(t), usual.sway(t), usual.way(t)));
             assert_eq!((pulse.glow(t), pulse.flash(t)), (usual.glow(t) * lift, usual.beat(t) * lift));
         }
+    }
+}
+
+#[test]
+fn travelling_lights_and_rings_follow_the_glow() {
+    let song = slow_song(0.03);
+    for name in ["unfurl", "curl", "circles", "one-line"] {
+        // The flash is long over, and they are all that a strum has left.
+        let [none, usual, more] = [0.0, 1.0, 2.0].map(|glow| average(&picture(&*glowing(name, &song, 0.0, glow), STRUM + 0.4, DRAFT)));
+        println!("{name}: light {none:.4}, {usual:.4}, {more:.4}");
+        assert!(none * 1.01 < usual && usual * 1.005 < more, "{name}: {none}, {usual}, {more}");
     }
 }

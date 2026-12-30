@@ -17,15 +17,15 @@ struct Numbers { view: View, sky: vec3f, horizon: f32, low_sky: vec3f, twinkle: 
     let at = units(n.view, p);
     let map = enlarge(maps, p, frame); let open = saturate(map.g);
     let light = n.view.mood.x; let haze = n.view.mood.y;
-    let fog = (1 - exp(-max(map.b, 0) * haze / 130)) * (1 - open);
-    let air = (blurred(near, p, frame) * 0.7 + blurred(far, p, frame) * 1.6) * light;
+    let fog = (1 - exp(-max(map.b, 0) / 130 * haze)) * (1 - open);
+    let air = blurred(near, p, frame) * (0.7 * light) + blurred(far, p, frame) * (1.6 * light);
     // The Milky Way: a slanted band with clouds in it, which stand still.
     let b = ((at.x - 960) * 0.55 + (at.y - 330)) / 260; let c = drift(clouds, at);
     let way = exp(-b * b) * pow(c.x * c.y * 4, 2.2);
     let sky = max(enlarge(stars, p, frame).rgb, vec3f(0)) * (1 + 1.5 * way) + way * n.milky_way.rgb
         + n.sky + n.low_sky * min(exp((at.y - n.horizon) / 170), 1);
     // Stars fade behind the light of the figure.
-    let bright = saturate(blurred(close, p, frame) * 6 * light);
+    let bright = saturate(blurred(close, p, frame) * (6 * light));
     let behind = 1 - 0.75 * max(bright.r, max(bright.g, bright.b));
     let twinkle = 1 + 0.35 * sin(n.twinkle + remap(phases, at).r * 60);
     let scene = sky * twinkle * behind * open + max(enlarge(lit, p, frame).rgb, vec3f(0)) * (1 - 0.35 * fog)

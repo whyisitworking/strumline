@@ -184,7 +184,10 @@ fn light_and_haze_are_for_each_song() {
     let both = |place: &'static str| [place, "join=1", "a.wav", "light=0.5", "b.wav", "haze=2.0", "glow=0", "--check"];
     let none = "haze does nothing in the star chart, which has none.";
     let said = good(&dir, &both("scene=lake"));
-    assert!(said.contains("scene=lake light=0.5\n") && said.contains("scene=lake haze=2 glow=0\n") && !said.contains(none), "{said}");
+    assert!(
+        said.contains("scene=lake light=0.5\n") && said.contains("scene=lake haze=2 glow=0 join=1\n") && !said.contains(none),
+        "{said}"
+    );
     assert!(good(&dir, &both("scene=star-chart")).contains(none));
     if gpu().is_none() {
         return;
