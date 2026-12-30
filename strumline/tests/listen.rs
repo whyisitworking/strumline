@@ -40,12 +40,17 @@ fn saved_timings_are_reused_only_for_the_same_request() {
 }
 
 #[test]
+fn a_song_of_any_length_works() {
+    let long = song(&folder("long"), "long.m4a", 0.5, 400.0);
+    let timing = listen(&long, &Part::default(), None, false).unwrap().0;
+    assert!((timing.end - 400.0).abs() < 0.1 && timing.strums.last().unwrap().0 > 390.0, "{}", timing.end);
+}
+
+#[test]
 fn songs_that_cannot_work_say_why() {
     let dir = folder("refuse");
     let why = |f: &Path, p: Part, s: Option<&Path>| format!("{:#}", listen(f, &p, s, false).unwrap_err());
     let long = song(&dir, "long.m4a", 0.5, 200.0);
-    let e = why(&long, Part::default(), None);
-    assert!(e.contains("--from") && e.contains("--to"), "{e}");
     assert!(why(&long, Part { from: 5.0, to: Some(4.0) }, None).contains("later"));
     assert!(why(&long, Part { from: 500.0, to: None }, None).contains("less than a second"));
     let quiet = dir.join("quiet.m4a");

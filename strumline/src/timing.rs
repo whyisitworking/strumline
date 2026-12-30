@@ -9,7 +9,6 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-pub const LONGEST: f64 = 180.0;
 /// Seconds heard before a cut, so that a note already ringing is not taken for a strum.
 const RUN_UP: f64 = 0.3;
 
@@ -91,20 +90,15 @@ pub fn listen(song: &Path, part: &Part, strums_from: Option<&Path>, again: bool)
         }
     }
 
-    // One second more than is allowed is enough to know that a song is too long.
     let run_up = part.from.min(RUN_UP);
-    let heard = Part { from: part.from - run_up, to: Some(part.to.unwrap_or(f64::INFINITY).min(part.from + LONGEST + 1.0)) };
+    let heard = Part { from: part.from - run_up, to: part.to };
     let before = (run_up * RATE as f64).round() as usize;
     let all = decode(song, RATE, 1, &heard)?;
     let samples = all.get(before..).unwrap_or_default();
     let seconds = |s: &[f32]| s.len() as f64 / RATE as f64;
     let end = seconds(samples);
-    let end = if end <= LONGEST + 0.05 { end.min(LONGEST) } else { end }; // a rounding hair over is fine
     if end < 1.0 {
         bail!("There is less than a second of sound in {} there", song.display());
-    }
-    if end > LONGEST {
-        bail!("That is longer than 3:00, the most a Short can be. Choose a part, such as --from 0:20 --to 2:50");
     }
     let guitar = match strums_from {
         None => None,

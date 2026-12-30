@@ -157,3 +157,13 @@ fn the_same_video_is_never_made_twice_at_once() {
     assert!(second.lock().unwrap().contains("already being made"));
     assert_eq!(starts(&out).0.len(), 0);
 }
+
+#[test]
+fn a_preview_is_not_a_draft() {
+    let tool = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_strumline")).args(args).output().unwrap();
+    let refused = tool(&["song.mp3", "--visual", "curl", "--preview", "--draft"]);
+    let said = String::from_utf8(refused.stderr).unwrap();
+    assert!(!refused.status.success() && said.contains("--preview") && said.contains("--draft") && said.contains("cannot be used"), "{said}");
+    let help = String::from_utf8(tool(&["--help"]).stdout).unwrap();
+    assert!(help.contains("--preview") && help.contains("Play it in a window instead of making a video"), "{help}");
+}

@@ -17,7 +17,7 @@ Five visuals are approved as sketches: **Unfurl, The curl, One line, The fern, C
 
 It has failed if the visuals look like a generic visualizer, if strums feel late or random, or if a new song needs hand-editing before it looks right.
 
-**Not included:** uploading, titles or lyrics on screen, a window or app, live playback, checking music rights. Use music you own or have licensed.
+**Not included:** uploading, titles or lyrics on screen, an app, checking music rights. Use music you own or have licensed. A window that plays a visual live was added later: see `2026-12-30-live-preview-design.md`.
 
 ## Using it
 
@@ -32,7 +32,7 @@ strumline listen song.m4a                     makes song-clicks.m4a and song.tim
 - `listen` makes a copy of the song with a soft click on every strum it found, so you can judge the timing by ear.
 - The timing file is saved beside the song and reused. Delete it, or add `--listen-again`, to start over. It can be edited by hand, but that should not be needed.
 - `--from 0:20 --to 2:50` uses part of a song, with a short sound fade at each cut. The strums, sections and ending are all fitted to that part.
-- A song or part longer than 3:00 stops with a message asking for `--from` and `--to`, because Shorts end at 3 minutes.
+- Songs can be any length. A Short can be at most 3:00, so cut the song with `--from` and `--to` for one.
 - `--strums-from guitar.wav` finds strums in a separate guitar track of the same song, if you have one. The video still uses the full song.
 - `--colour 120` turns all the colours round the colour wheel by that many degrees, so videos of the same visual do not look identical. The default is 0, the approved colours.
 

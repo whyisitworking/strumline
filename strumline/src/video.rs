@@ -35,6 +35,11 @@ pub fn picture(scene: &dyn Scene, t: f64, size: Size) -> Vec<u8> {
     pixels
 }
 
+/// How many threads draw at once.
+pub(crate) fn workers() -> usize {
+    std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(2).clamp(1, 8)
+}
+
 static STOPPED: AtomicBool = AtomicBool::new(false);
 
 /// Files that must not stay behind, whatever happens.
@@ -88,7 +93,7 @@ fn write(scene: &dyn Scene, end: f64, size: Size, out: &Path, samples: &Path, pr
     let mut pipe = child.stdin.take().expect("stdin was piped");
     let mut errors = child.stderr.take().expect("stderr was piped");
     let frames = (end * size.fps as f64).ceil() as usize;
-    let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(2).clamp(1, 8);
+    let workers = workers();
     // Each worker draws every nth frame, and waits when it is two ahead, so frames arrive in order.
     let (sent, why) = std::thread::scope(|scope| {
         let listener = scope.spawn(move || {

@@ -104,7 +104,7 @@ fn the_curl_follows_how_full_the_music_is() {
 
 #[test]
 fn the_curl_never_snaps_shut_in_a_short_song() {
-    for end in [1.0, 5.0, 10.0, 30.0, 60.0, 180.0] {
+    for end in [1.0, 5.0, 10.0, 30.0, 60.0, 180.0, 400.0] {
         let mut song = timing(strums((0..(end * 4.0) as usize).map(|i| i as f64 * 0.24)), end);
         song.energy.fill(1.0);
         let curl = Curl::from_timing(&song, 0.0);
