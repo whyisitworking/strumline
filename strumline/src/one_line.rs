@@ -1,6 +1,7 @@
 //! One light draws one unbroken line, and turns a corner on every strum.
-use crate::draw::{CENTRE, HEIGHT, Pulse, Scene, WIDTH, colour, darkness, ease, halo, mix, neon, point, recent};
+use crate::draw::{CENTRE, HEIGHT, Pulse, Scene, WIDTH, darkness, ease, halo, mix, neon, point, recent};
 use crate::figure::{FEWEST, Figure, Spot, choose};
+use crate::look::Look;
 use crate::strums::Strum;
 use crate::timing::Timing;
 use anyhow::{Result, bail};
@@ -98,7 +99,7 @@ fn turns(strums: &[Strum], end: f64, steps: usize) -> Vec<(f64, Option<usize>)> 
 }
 
 impl OneLine {
-    pub fn from_timing(timing: &Timing, turn: f64) -> Result<OneLine> {
+    pub fn from_timing(timing: &Timing, look: impl Into<Look>) -> Result<OneLine> {
         // Strums too close to tell apart turn one corner together.
         let mut strums = timing.strums.clone();
         strums.dedup_by(|b, a| {
@@ -118,11 +119,12 @@ impl OneLine {
         let height = |t: f64| timing.height.get((t * 10.0).round() as usize).or(timing.height.last()).map_or(0.5, |h| *h as f64);
         let heights: Vec<f64> = strums.iter().map(|s| height(s.0)).collect();
         let pulse = Pulse::hear(&Timing { strums: strums.clone(), ..timing.clone() });
-        Ok(OneLine { pulse, ..OneLine::new(strums, &heights, timing.end, &figure, camera, turn) })
+        Ok(OneLine { pulse, ..OneLine::new(strums, &heights, timing.end, &figure, camera, look) })
     }
 
     /// `heights` says how high the melody sits at each strum, from 0 to 1.
-    pub fn new(strums: &[Strum], heights: &[f64], end: f64, figure: &Figure, camera: Camera, turn: f64) -> OneLine {
+    pub fn new(strums: &[Strum], heights: &[f64], end: f64, figure: &Figure, camera: Camera, look: impl Into<Look>) -> OneLine {
+        let look = look.into();
         let steps = figure.steps();
         let turns = turns(strums, end, steps);
         let mut corners = vec![None; strums.len()];
@@ -170,7 +172,7 @@ impl OneLine {
         let mut line = OneLine {
             pulse: Pulse::new(strums, end),
             camera,
-            colours: COLOURS.iter().map(|&c| colour(c, turn)).collect(),
+            colours: COLOURS.iter().enumerate().map(|(k, &c)| look.colour(c, k as f64 / (COLOURS.len() - 1) as f64)).collect(),
             points,
             lean,
             middle: between(lo, hi, 0.5),

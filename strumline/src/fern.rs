@@ -1,5 +1,6 @@
 //! A light circles without end. Each strong strum leaves a curl behind it that unrolls and drifts outward.
-use crate::draw::{CENTRE, Pulse, Scene, colour, darkness, ease, halo, hsl, mix, neon, point, recent};
+use crate::draw::{CENTRE, Pulse, Scene, darkness, ease, halo, mix, neon, point, recent};
+use crate::look::Look;
 use crate::strums::Strum;
 use crate::timing::Timing;
 use skia_safe::{Canvas, Color4f, PathBuilder};
@@ -14,7 +15,7 @@ const BANDS: usize = 9;
 
 pub struct Fern {
     pulse: Pulse,
-    turn: f64,
+    look: Look,
     light: Color4f,
 }
 
@@ -34,12 +35,13 @@ fn curl(path: &mut PathBuilder, mut p: [f64; 2], mut way: f64, mut length: f64, 
 }
 
 impl Fern {
-    pub fn from_timing(timing: &Timing, turn: f64) -> Fern {
-        Fern { pulse: Pulse::hear(timing), ..Fern::new(&timing.strums, timing.end, turn) }
+    pub fn from_timing(timing: &Timing, look: impl Into<Look>) -> Fern {
+        Fern { pulse: Pulse::hear(timing), ..Fern::new(&timing.strums, timing.end, look) }
     }
 
-    pub fn new(strums: &[Strum], end: f64, turn: f64) -> Fern {
-        Fern { pulse: Pulse::new(strums, end), turn, light: colour(0xf3ff8a, turn) }
+    pub fn new(strums: &[Strum], end: f64, look: impl Into<Look>) -> Fern {
+        let look = look.into();
+        Fern { pulse: Pulse::new(strums, end), light: look.colour(0xf3ff8a, 0.0), look }
     }
 }
 
@@ -66,7 +68,7 @@ impl Scene for Fern {
                 };
             }
             let strength = if k == 0 { 0.7 } else { 0.34 } + 0.6 * self.pulse.glow(t - k as f64 * 0.03);
-            neon(canvas, &path.detach(), hsl(mix(62.0, 168.0, share) + self.turn, 0.85, 0.62), strength, 1.7 + k as f64 * 0.22);
+            neon(canvas, &path.detach(), self.look.hsl(mix(62.0, 168.0, share), 0.85, 0.62, share), strength, 1.7 + k as f64 * 0.22);
         }
         for (_, time, bright) in recent(&self.pulse.accents, t, 4.0 * reach / SPEED) {
             let age = t - time;
@@ -81,7 +83,8 @@ impl Scene for Fern {
             let mut path = PathBuilder::new();
             curl(&mut path, p, ahead - q - 0.35, length, roll, 17, ease((r - 100.0) / 30.0));
             let born = (-age * 1.8).exp();
-            let tint = hsl(mix(56.0, 165.0, (q / 22.0).min(1.0)) + self.turn, 0.9, 0.62 + 0.22 * born);
+            let place = (q / 22.0).min(1.0);
+            let tint = self.look.hsl(mix(56.0, 165.0, place), 0.9, 0.62 + 0.22 * born, place);
             neon(canvas, &path.detach(), tint, 0.34 + 0.5 * born + 0.6 * self.pulse.glow(t - q * 0.03), 1.2 + r * 0.0022 + born);
         }
         let beat = self.pulse.beat(t);

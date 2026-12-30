@@ -34,9 +34,9 @@ To update all three, run `strumline update`.
 ## Quick start
 
 ```bash
-strumline song.mp3 --visual ring --preview   # play it live in a window
-strumline song.mp3 --visual ring             # save song-ring.mp4
-compose song-ring.mp4 --scene lake           # save song-ring-lake.mp4
+strumline song.mp3 visual=ring --preview   # play it live in a window
+strumline song.mp3 visual=ring             # save song-ring.mp4
+compose song-ring.mp4 --scene lake         # save song-ring-lake.mp4
 ```
 
 Or ask Claude Code:
@@ -45,7 +45,7 @@ Or ask Claude Code:
 
 ## Figures
 
-Choose one with `--visual`.
+Choose one with `visual=`. Without it, you get `ring`.
 
 | `ring` | `unfurl` | `curl` |
 |:---:|:---:|:---:|
@@ -54,6 +54,21 @@ Choose one with `--visual`.
 | <img src="docs/images/one-line.webp" width="250" alt="One line that winds along and changes colour"> | <img src="docs/images/fern.webp" width="250" alt="A green spiral that grows small curls"> | <img src="docs/images/circles.webp" width="250" alt="A golden curve drawn by turning circles"> |
 
 `one-line` turns a corner on every strum, so it needs a part of the song with at least 81 strums.
+
+## Colours
+
+Every figure has its own colours, and can be drawn in one of ten palettes instead.
+
+<img src="docs/images/palettes.webp" width="860" alt="All six figures in ten palettes: ember, coral, dusk, rose, violet, moonlight, frost, lagoon, moss and honey">
+
+```bash
+strumline song.mp3 visual=ring colour=ember               # save song-ring-ember.mp4
+strumline song.mp3 visual=fern colour="#ff5a3c+#ffc9a8"   # your own colours
+```
+
+Give one to five codes, joined with `+`. The first is the main colour, and the others follow through the figure. A code gives the colour, not the brightness: the figure keeps its glow, so black gives a grey figure.
+
+In a scene, the figure lights everything around it in these colours. The sky keeps its own.
 
 ## Scenes
 
@@ -69,15 +84,19 @@ You can also [build your own scene](skills/glow-scenes/references/new-scene.md).
 
 ## Useful options
 
+`visual=` and `colour=` are settings: they describe the video, and stand after the song. Options start with `--`.
+
 | Option | Command | What it does |
 |---|---|---|
 | `--from 0:20 --to 0:50` | both | Use only this part |
 | `--draft` | `strumline` | Half size and 30 fps, for a quick look |
-| `--colour 120` | `strumline` | Turn all colours round the colour wheel, in degrees |
+| `--colour 120` | `strumline` | Turn the figure's own colours round the colour wheel, in degrees |
 | `--strums-from guitar.wav` | `strumline` | Find the strums in a separate track of the same song |
 | `--still 0:50,1:10` | `compose` | Save pictures at these times instead of a video |
 | `--size 1.2` | `compose` | Make the figure larger or smaller |
 | `--fps 60` | `compose` | Smoother video; takes about twice as long |
+
+`--from`, `--to`, `--colour` and `--strums-from` cannot be used together with settings yet. With them, choose the figure with `--visual`: `strumline song.mp3 --visual ring --from 0:20 --to 0:50`.
 
 `strumline --help` and `compose --help` list the rest. In the preview, space pauses, the left and right arrows jump, and Escape closes.
 

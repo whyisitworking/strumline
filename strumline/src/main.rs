@@ -1,5 +1,6 @@
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, anyhow, bail, ensure};
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use strumline::audio::{Part, decode, encode_m4a, fade_cuts, parse_time};
@@ -8,6 +9,8 @@ use strumline::clicks::add_clicks;
 use strumline::curl::Curl;
 use strumline::draw::Scene;
 use strumline::fern::Fern;
+use strumline::language::{Colour, Item, SETTINGS, arrange, colour, item, nearest};
+use strumline::look::Look;
 use strumline::loudness;
 use strumline::one_line::OneLine;
 use strumline::preview::play;
@@ -23,10 +26,11 @@ use strumline::video::{DRAFT, FULL, SOUND_RATE, save};
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
-    #[arg(required = true)]
-    song: Option<PathBuf>,
-    /// What to draw
-    #[arg(long, required = true)]
+    /// The song, then its settings: visual=ring, colour=ember. Palettes and figures are listed in the README
+    #[arg(required = true, value_name = "SONG AND SETTINGS")]
+    items: Vec<OsString>,
+    /// What to draw. The same as the setting visual=
+    #[arg(long)]
     visual: Option<Visual>,
     /// Half size and 30 frames a second, for a quick look
     #[arg(long)]
@@ -35,8 +39,8 @@ struct Cli {
     #[arg(long, conflicts_with = "draft")]
     preview: bool,
     /// Turn all the colours round the colour wheel by this many degrees
-    #[arg(long, value_name = "DEGREES", default_value_t = 0, allow_negative_numbers = true)]
-    colour: i32,
+    #[arg(long, value_name = "DEGREES", allow_negative_numbers = true)]
+    colour: Option<i32>,
     #[command(flatten)]
     hearing: Hearing,
 }
@@ -49,6 +53,110 @@ enum Visual {
     Fern,
     Circles,
     Ring,
+}
+
+impl Visual {
+    fn name(self) -> String {
+        self.to_possible_value().expect("no visual is hidden").get_name().to_owned()
+    }
+
+    /// A value of the setting `visual`.
+    fn read(value: &str) -> Result<Visual> {
+        ensure!(!value.is_empty(), "visual= has no value. Write for example visual=ring");
+        if value == "auto" {
+            return Ok(Visual::Ring);
+        }
+        if let Ok(visual) = Visual::from_str(value, false) {
+            return Ok(visual);
+        }
+        let names: Vec<String> = Visual::value_variants().iter().map(|v| v.name()).chain(["auto".into()]).collect();
+        let known: Vec<&str> = names.iter().map(String::as_str).collect();
+        match nearest(value, &known) {
+            Some(near) => bail!("There is no figure called {value}. Did you mean {near}?"),
+            None => bail!("There is no figure called {value}. There are {}.", known.join(", ")),
+        }
+    }
+}
+
+/// What to draw of which song, and in which colours.
+struct Wish {
+    song: PathBuf,
+    visual: Visual,
+    look: Look,
+    /// The colours, for the name of the video.
+    label: String,
+}
+
+/// Refuses a setting that does not exist or cannot be read.
+fn check(name: &str, value: &str) -> Result<()> {
+    match name {
+        "visual" => drop(Visual::read(value)?),
+        "colour" => drop(colour(value)?),
+        _ => match nearest(name, &SETTINGS) {
+            Some(near) => bail!("There is no setting called {name}. Did you mean {near}?"),
+            None => bail!("There is no setting called {name}. There are {}.", SETTINGS.join(", ")),
+        },
+    }
+    Ok(())
+}
+
+/// Refuses a song that is not there. It may be a setting without its name.
+fn find(song: &Path) -> Result<()> {
+    if song.exists() && !song.is_dir() {
+        return Ok(());
+    }
+    let word = song.display().to_string();
+    let setting = if Visual::from_str(&word, false).is_ok() {
+        "visual"
+    } else if matches!(colour(&word), Ok(Colour::Palette(_) | Colour::Codes(_))) {
+        "colour"
+    } else {
+        bail!("There is no file called {word}.");
+    };
+    bail!("There is no file called {word}. Did you mean {setting}={word}?")
+}
+
+/// Everything that can be wrong is found here, before listening to the song.
+fn understand(cli: &Cli) -> Result<Wish> {
+    for raw in &cli.items {
+        if let Item::Setting(name, value) = item(raw)? {
+            // The name of a file can begin like a setting.
+            let hint = if Path::new(raw).exists() { format!(" If you mean the file, write ./{name}={value}") } else { String::new() };
+            check(&name, &value).map_err(|e| anyhow!("{e}{hint}"))?;
+        }
+    }
+    let (all, mut songs) = arrange(&cli.items)?;
+    for (song, _) in &songs {
+        find(song)?;
+    }
+    ensure!(songs.len() == 1, "Playlists are not ready yet. Give one song.");
+    let (song, own) = songs.remove(0);
+    let mut settings = all;
+    settings.extend(own);
+
+    let no_setting_yet =
+        cli.colour.is_some() || cli.hearing.from.is_some() || cli.hearing.to.is_some() || cli.hearing.strums_from.is_some();
+    if !settings.is_empty() && (cli.visual.is_some() || no_setting_yet) {
+        let refusal = "Use either options such as --visual or settings such as visual=ring, not both.";
+        let Some(visual) = cli.visual.filter(|_| !no_setting_yet && !settings.contains_key("visual")) else { bail!("{refusal}") };
+        // A name that begins like an option would be taken for one.
+        let place = if song.as_os_str().as_encoded_bytes().starts_with(b"-") { "./" } else { "" };
+        // What the shell would change inside double quotes gets a backslash.
+        let name: String =
+            song.display().to_string().chars().flat_map(|c| "\\\"$`".contains(c).then_some('\\').into_iter().chain([c])).collect();
+        let given: String = settings.iter().map(|(name, value)| format!(" {name}={value}")).collect();
+        bail!("{refusal} With settings: strumline \"{place}{name}\" visual={}{given}", visual.name());
+    }
+    let visual = match settings.get("visual") {
+        Some(value) => Visual::read(value)?,
+        None => cli.visual.unwrap_or(Visual::Ring),
+    };
+    let (look, label) = match (settings.get("colour"), cli.colour) {
+        (Some(value), _) => (colour(value)?.look(), colour(value)?.label()),
+        (None, Some(degrees)) if degrees != 0 => (Look::from(degrees as f64), format!("colour{degrees}")),
+        _ => (Look::default(), String::new()),
+    };
+    Ok(Wish { song, visual, look, label })
 }
 
 #[derive(Subcommand)]
@@ -123,25 +231,23 @@ fn main() -> Result<()> {
         println!("Clicks:  {}", clicks.display());
         return Ok(());
     }
-    let song = cli.song.context("Which song?")?;
-    let visual = cli.visual.context("Which visual?")?;
+    let Wish { song, visual, look, label } = understand(&cli)?;
     let (part, mut timing) = hear(&song, &cli.hearing)?;
     (timing.punch, timing.pitches) = loudness::hear(&decode(&song, RATE, 1, &part)?);
-    let turn = cli.colour as f64;
     let scene: Box<dyn Scene> = match visual {
-        Visual::Unfurl => Box::new(Unfurl::from_timing(&timing, turn)),
-        Visual::Curl => Box::new(Curl::from_timing(&timing, turn)),
-        Visual::OneLine => Box::new(OneLine::from_timing(&timing, turn)?),
-        Visual::Fern => Box::new(Fern::from_timing(&timing, turn)),
-        Visual::Circles => Box::new(Circles::from_timing(&timing, turn)),
-        Visual::Ring => Box::new(Ring::from_timing(&timing, turn)),
+        Visual::Unfurl => Box::new(Unfurl::from_timing(&timing, look)),
+        Visual::Curl => Box::new(Curl::from_timing(&timing, look)),
+        Visual::OneLine => Box::new(OneLine::from_timing(&timing, look)?),
+        Visual::Fern => Box::new(Fern::from_timing(&timing, look)),
+        Visual::Circles => Box::new(Circles::from_timing(&timing, look)),
+        Visual::Ring => Box::new(Ring::from_timing(&timing, look)),
     };
-    let name = visual.to_possible_value().expect("no visual is hidden").get_name().to_owned();
+    let name = visual.name();
     if cli.preview {
         let title = format!("{} - {name}", song.file_stem().unwrap_or_default().display());
         return play(&*scene, timing.end, &title, |rate| sound(&song, &part, rate));
     }
-    let colour = if cli.colour == 0 { String::new() } else { format!("-colour{}", cli.colour) };
+    let colour = if label.is_empty() { label } else { format!("-{label}") };
     let ending = format!("-{name}{colour}{}.mp4", if cli.draft { "-draft" } else { "" });
     let out = beside(&song, &part, cli.hearing.strums_from.as_deref(), &ending);
     let size = if cli.draft { DRAFT } else { FULL };

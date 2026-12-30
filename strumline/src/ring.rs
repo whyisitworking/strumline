@@ -1,5 +1,6 @@
 //! A ring of light in which every bar is one pitch, as bright and long as it is loud. Low pitches start at the upper left.
-use crate::draw::{CENTRE, Pulse, Scene, colour, darkness, halo, mix, neon, point, stroke};
+use crate::draw::{CENTRE, Pulse, Scene, darkness, halo, mix, neon, point, stroke};
+use crate::look::Look;
 use crate::loudness::PITCHES;
 use crate::spectrum::frame_rate;
 use crate::timing::Timing;
@@ -21,8 +22,9 @@ pub struct Ring {
 }
 
 impl Ring {
-    pub fn from_timing(timing: &Timing, turn: f64) -> Ring {
-        let [bar, hot, cloud] = [0xff5a3c, 0xffc9a8, 0xff2a1a].map(|c| colour(c, turn));
+    pub fn from_timing(timing: &Timing, look: impl Into<Look>) -> Ring {
+        let look = look.into();
+        let [bar, hot, cloud] = [(0xff5a3c, 0.0), (0xffc9a8, 1.0), (0xff2a1a, 0.5)].map(|(c, place)| look.colour(c, place));
         Ring { pulse: Pulse::hear(timing), pitches: timing.pitches.clone(), bar, hot, cloud }
     }
 

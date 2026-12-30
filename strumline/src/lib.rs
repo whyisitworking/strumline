@@ -8,6 +8,8 @@ pub mod curves;
 pub mod draw;
 pub mod fern;
 pub mod figure;
+pub mod language;
+pub mod look;
 pub mod loudness;
 pub mod one_line;
 pub mod painter;

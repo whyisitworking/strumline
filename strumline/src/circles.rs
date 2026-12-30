@@ -1,5 +1,6 @@
 //! Wheels turning on wheels, with a light at the tip that draws one flower after another.
-use crate::draw::{CENTRE, Pulse, Scene, colour, darkness, ease, halo, hsl, neon, point, recent, stroke};
+use crate::draw::{CENTRE, Pulse, Scene, darkness, ease, halo, neon, point, recent, stroke};
+use crate::look::Look;
 use crate::strums::Strum;
 use crate::timing::Timing;
 use skia_safe::{Canvas, Color4f, PathBuilder, PathDirection};
@@ -17,7 +18,7 @@ pub struct Circles {
     pulse: Pulse,
     /// Seconds for one flower.
     flower: f64,
-    turn: f64,
+    look: Look,
     ring: Color4f,
     wheel: Color4f,
     light: Color4f,
@@ -25,16 +26,17 @@ pub struct Circles {
 
 impl Circles {
     /// Flowers of about 23 seconds, of which the last closes as the song ends.
-    pub fn from_timing(timing: &Timing, turn: f64) -> Circles {
+    pub fn from_timing(timing: &Timing, look: impl Into<Look>) -> Circles {
         let fewer = (timing.end / 23.0).floor().max(1.0);
         let off = |flowers: f64| (timing.end / flowers - 23.0).abs();
         let flowers = if off(fewer) <= off(fewer + 1.0) { fewer } else { fewer + 1.0 };
-        Circles { pulse: Pulse::hear(timing), ..Circles::new(&timing.strums, timing.end, timing.end / flowers, turn) }
+        Circles { pulse: Pulse::hear(timing), ..Circles::new(&timing.strums, timing.end, timing.end / flowers, look) }
     }
 
-    pub fn new(strums: &[Strum], end: f64, flower: f64, turn: f64) -> Circles {
-        let [ring, wheel, light] = [0xffe9bd, 0x9fb4d8, 0xffd98a].map(|c| colour(c, turn));
-        Circles { pulse: Pulse::new(strums, end), flower, turn, ring, wheel, light }
+    pub fn new(strums: &[Strum], end: f64, flower: f64, look: impl Into<Look>) -> Circles {
+        let look = look.into();
+        let [ring, wheel, light] = [(0xffe9bd, 0.0), (0x9fb4d8, 1.0), (0xffd98a, 0.0)].map(|(c, place)| look.colour(c, place));
+        Circles { pulse: Pulse::new(strums, end), flower, look, ring, wheel, light }
     }
 
     /// Close to 0 where one flower changes into the next, and 1 everywhere else.
@@ -93,7 +95,9 @@ impl Scene for Circles {
                     start = self.tip(i as f64 * gap);
                     path.line_to(point(start));
                 }
-                neon(canvas, &path.detach(), hsl(FLOWERS[n % FLOWERS.len()].2 + self.turn, 0.95, 0.70 - 0.12 * k), strength, 2.0);
+                let kind = n % FLOWERS.len();
+                let place = kind as f64 / (FLOWERS.len() - 1) as f64;
+                neon(canvas, &path.detach(), self.look.hsl(FLOWERS[kind].2, 0.95, 0.70 - 0.12 * k, place), strength, 2.0);
             }
         }
         for (_, time, bright) in recent(&self.pulse.accents, t, 3.2) {

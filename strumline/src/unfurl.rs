@@ -1,6 +1,7 @@
 //! Every strong strum leaves the centre as light, and splits at each fork.
 use crate::curves::PER_SECOND;
-use crate::draw::{CENTRE, Curve, Pulse, Scene, colour, darkness, follow, halo, mix, neon, point, recent, stroke};
+use crate::draw::{CENTRE, Curve, Pulse, Scene, darkness, follow, halo, mix, neon, point, recent, stroke};
+use crate::look::Look;
 use crate::strums::Strum;
 use crate::timing::Timing;
 use skia_safe::{Canvas, Color4f, PathBuilder};
@@ -22,18 +23,19 @@ pub struct Unfurl {
 }
 
 impl Unfurl {
-    pub fn from_timing(timing: &Timing, turn: f64) -> Unfurl {
+    pub fn from_timing(timing: &Timing, look: impl Into<Look>) -> Unfurl {
         let energy = timing.energy.iter().map(|e| *e as f64).collect();
-        Unfurl { pulse: Pulse::hear(timing), ..Unfurl::new(&timing.strums, timing.end, follow(energy, PER_SECOND), turn) }
+        Unfurl { pulse: Pulse::hear(timing), ..Unfurl::new(&timing.strums, timing.end, follow(energy, PER_SECOND), look) }
     }
 
-    pub fn new(strums: &[Strum], end: f64, open: Curve, turn: f64) -> Unfurl {
+    pub fn new(strums: &[Strum], end: f64, open: Curve, look: impl Into<Look>) -> Unfurl {
+        let look = look.into();
         Unfurl {
             pulse: Pulse::new(strums, end),
             open,
-            colours: COLOURS.iter().map(|&c| colour(c, turn)).collect(),
-            centre: colour(0xffb070, turn),
-            bead: colour(0xfff4e2, turn),
+            colours: COLOURS.iter().enumerate().map(|(d, &c)| look.colour(c, d as f64 / (FORKS - 1) as f64)).collect(),
+            centre: look.colour(0xffb070, 0.0),
+            bead: look.colour(0xfff4e2, 0.0),
         }
     }
 }

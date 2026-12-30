@@ -1,6 +1,7 @@
 //! One line that curls into a dragon curve as the music fills, and lets go again.
 use crate::curves::PER_SECOND;
-use crate::draw::{CENTRE, Curve, Pulse, Scene, colour, darkness, ease, follow, halo, mix, neon, neon_outward, point, recent};
+use crate::draw::{CENTRE, Curve, Pulse, Scene, darkness, ease, follow, halo, mix, neon, neon_outward, point, recent};
+use crate::look::Look;
 use crate::strums::Strum;
 use crate::timing::Timing;
 use skia_safe::{Canvas, Color4f, PathBuilder};
@@ -52,7 +53,7 @@ fn smooth(values: &[f64], deviation: f64) -> Vec<f64> {
 }
 
 impl Curl {
-    pub fn from_timing(timing: &Timing, turn: f64) -> Curl {
+    pub fn from_timing(timing: &Timing, look: impl Into<Look>) -> Curl {
         let angles: Vec<f64> = timing.energy.iter().map(|e| fold(*e as f64)).collect();
         // It opens almost straight, and lets go at the end. A short song curls less, so that it never snaps shut.
         let end = timing.end;
@@ -60,19 +61,20 @@ impl Curl {
         let full = (long / SLOW).min(1.0);
         let angles = follow(smooth(&angles, 2.0 * PER_SECOND), PER_SECOND);
         let angle = move |t: f64| mix(4.0, angles(t), full * ease(t / long) * ease((end - 0.5 - t) / long));
-        Curl { pulse: Pulse::hear(timing), ..Curl::new(&timing.strums, end, Box::new(angle), turn) }
+        Curl { pulse: Pulse::hear(timing), ..Curl::new(&timing.strums, end, Box::new(angle), look) }
     }
 
-    pub fn new(strums: &[Strum], end: f64, angle: Curve, turn: f64) -> Curl {
+    pub fn new(strums: &[Strum], end: f64, angle: Curve, look: impl Into<Look>) -> Curl {
+        let look = look.into();
         let mut curl = Curl {
             pulse: Pulse::new(strums, end),
             angle,
             lie: Box::new(|_| 0.0),
             size: Box::new(|_| 0.0),
-            outward: [0x7df3ff, 0x2f9dff, 0x5a4bff].map(|c| colour(c, turn)),
-            light: colour(0xbff6ff, turn),
-            tip: colour(0xe9fdff, turn),
-            heart: colour(0x8ff4ff, turn),
+            outward: [(0x7df3ff, 0.0), (0x2f9dff, 0.5), (0x5a4bff, 1.0)].map(|(c, place)| look.colour(c, place)),
+            light: look.colour(0xbff6ff, 0.0),
+            tip: look.colour(0xe9fdff, 0.0),
+            heart: look.colour(0x8ff4ff, 0.0),
         };
         // The camera is worked out ahead: it keeps the long side upright and the size steady.
         let (mut lies, mut sizes, mut before) = (vec![], vec![], 0.0f64);

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Ten palettes for the figures, or your own colours: `strumline song.mp3 visual=ring colour=ember`, or `colour="#ff5a3c+#ffc9a8"`.
+- Settings such as `visual=ring` after the song. `--visual` and the other options work as before, but not together with settings.
+- Without a figure, `strumline song.mp3` draws the ring.
+
 ## 0.1.0 - 2026-12-30
 
 First public release.
