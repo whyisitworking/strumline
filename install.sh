@@ -91,6 +91,7 @@ add_to_path() {
     */bash) profile="$HOME/.bash_profile" ;;
     *) say "Add $BIN to your PATH to use the commands by name"; return ;;
   esac
+  # shellcheck disable=SC2016  # the profile expands it, not this script
   line='export PATH="$HOME/.local/bin:$PATH"'
   grep -qsF "$line" "$profile" || printf '\n%s\n' "$line" >> "$profile"
   say "Added $BIN to your PATH in $profile. Open a new terminal to use the commands."

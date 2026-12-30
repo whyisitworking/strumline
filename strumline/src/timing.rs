@@ -79,9 +79,8 @@ pub fn listen(song: &Path, part: &Part, strums_from: Option<&Path>, again: bool)
     let file = beside(song, part, strums_from, ".timing.json");
     if file.exists() && !again {
         let text = std::fs::read_to_string(&file)?;
-        let mut saved: Timing = serde_json::from_str(&text).with_context(|| {
-            format!("{} is damaged. Fix it, or add --listen-again to replace it", file.display())
-        })?;
+        let mut saved: Timing = serde_json::from_str(&text)
+            .with_context(|| format!("{} is damaged. Fix it, or add --listen-again to replace it", file.display()))?;
         if (&saved.song, saved.from, saved.to, &saved.strums_from) == (&print, part.from, part.to, &track) {
             saved.strums.retain(|s| s.0 >= 0.0 && s.0 <= saved.end);
             saved.strums.iter_mut().for_each(|s| s.1 = s.1.clamp(0.0, 1.0));

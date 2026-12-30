@@ -34,7 +34,11 @@ pub fn hear(samples: &[f32]) -> (Vec<f32>, Vec<[f32; PITCHES]>) {
         let level: Vec<f32> = (0..s.frames())
             .map(|f| {
                 let v = s.frame(f);
-                let v = if bins.len() > 1 { v[bins.clone()].iter().copied().fold(0.0, f32::max) } else { v[i] * (1.0 - part) + v[i + 1] * part };
+                let v = if bins.len() > 1 {
+                    v[bins.clone()].iter().copied().fold(0.0, f32::max)
+                } else {
+                    v[i] * (1.0 - part) + v[i + 1] * part
+                };
                 (1.0 + 200.0 * v / loud).ln()
             })
             .collect();
@@ -63,5 +67,10 @@ fn above_the_floor(level: &[f32]) -> Vec<f32> {
 /// Rises at once and fades over about `seconds`.
 fn fall(values: impl Iterator<Item = f32>, seconds: f64) -> Vec<f32> {
     let keep = (-1.0 / (seconds * frame_rate())).exp() as f32;
-    values.scan(0.0f32, |last, v| { *last = v.max(*last * keep); Some(*last) }).collect()
+    values
+        .scan(0.0f32, |last, v| {
+            *last = v.max(*last * keep);
+            Some(*last)
+        })
+        .collect()
 }

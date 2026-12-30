@@ -51,7 +51,19 @@ fn due(t: f64) -> usize {
 impl Painter {
     /// Starts the threads, runs `body`, then stops them.
     pub fn run<R>(scene: &dyn Scene, end: f64, size: Size, body: impl FnOnce(&Painter) -> R) -> R {
-        let work = Work { now: 0.0, size, place: 0, first: Some(0), next: 0, drawing: 0, ready: BTreeMap::new(), shown: None, effort: 0.0, stop: false, failed: false };
+        let work = Work {
+            now: 0.0,
+            size,
+            place: 0,
+            first: Some(0),
+            next: 0,
+            drawing: 0,
+            ready: BTreeMap::new(),
+            shown: None,
+            effort: 0.0,
+            stop: false,
+            failed: false,
+        };
         let painter = Painter { work: Mutex::new(work), changed: Condvar::new(), last: due(end) };
         std::thread::scope(|scope| {
             for _ in 0..workers() {
@@ -132,7 +144,7 @@ impl Painter {
 
             let start = Instant::now();
             let pixels = picture(scene, number as f64 / RATE, size);
-            let pixels = pixels.chunks_exact(4).map(|p| u32::from_le_bytes([p[0], p[1], p[2], p[3]])).collect();
+            let pixels = pixels.as_chunks::<4>().0.iter().map(|p| u32::from_le_bytes([p[0], p[1], p[2], p[3]])).collect();
             let took = start.elapsed().as_secs_f64();
 
             work = self.lock();

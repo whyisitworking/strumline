@@ -146,7 +146,7 @@ impl OneLine {
         let points = (0..=steps)
             .map(|j| {
                 let Some(i) = turns.get(j.wrapping_sub(1)).filter(|_| j < steps).and_then(|t| t.1) else { return plain[j] };
-                let f = (strums[i].1 as f64).powf(0.7) * 1.15 - 0.38;
+                let f = strums[i].1.powf(0.7) * 1.15 - 0.38;
                 [plain[j][0] + lean[j][0] * f, plain[j][1] + lean[j][1] * f + (heights[i] - 0.5) * 0.42]
             })
             .collect();

@@ -21,16 +21,14 @@ pub fn energy(samples: &[f32]) -> Vec<f32> {
     // Anything 50 dB below the loudest moment counts as silence.
     let floor = |v: &[f32]| v.iter().copied().fold(0.0, f32::max) * 1e-5 + 1e-12;
     let (quiet, dull) = (floor(&loud), floor(&high));
-    let mixed: Vec<f32> =
-        loud.iter().zip(&high).map(|(l, h)| level(l.max(quiet)) + 0.5 * level(h.max(dull))).collect();
+    let mixed: Vec<f32> = loud.iter().zip(&high).map(|(l, h)| level(l.max(quiet)) + 0.5 * level(h.max(dull))).collect();
     spread(&smooth(&mixed, &vec![1.0; mixed.len()], 2.3), 6.0)
 }
 
 /// How high the strongest notes sit.
 pub fn height(samples: &[f32]) -> Vec<f32> {
     let s = spectrum(samples, 4096);
-    let notes: Vec<(f32, f32)> =
-        (0..67).map(|k| 50.0 + 0.5 * k as f32).map(|m| (m, 440.0 * 2f32.powf((m - 69.0) / 12.0) / s.hz)).collect();
+    let notes: Vec<(f32, f32)> = (0..67).map(|k| 50.0 + 0.5 * k as f32).map(|m| (m, 440.0 * 2f32.powf((m - 69.0) / 12.0) / s.hz)).collect();
     let (mut pitch, mut weight) = (Vec::new(), Vec::new());
     for_each_step(samples, &s, |frames| {
         let frame = s.frame(frames.start + frames.len() / 2);

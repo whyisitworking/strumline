@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: strumline
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            strumline/target
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('strumline/Cargo.lock') }}
+      - run: rustup update stable --no-self-update && rustup default stable
+      - run: brew install ffmpeg
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked --no-fail-fast
+
+  install:
+    name: Install on a clean Mac
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install shellcheck && shellcheck install.sh
+      - run: ./install.sh
+      - name: Make a video
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          # Four plucks a second for eight seconds
+          ffmpeg -v error -f lavfi -i "aevalsrc='0.6*sin(2*PI*220*t)*exp(-12*mod(t,0.25))':s=44100:d=8" song.wav
+          strumline song.wav --visual ring --draft
+          test -s song-ring-draft.mp4
+          compose --scenes

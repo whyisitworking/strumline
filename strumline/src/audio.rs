@@ -71,7 +71,7 @@ pub fn decode(path: &Path, rate: u32, channels: u16, part: &Part) -> Result<Vec<
         let why = String::from_utf8_lossy(&out.stderr);
         bail!("Could not read any sound from {} ({})", path.display(), why.lines().last().unwrap_or("ffmpeg gave no reason"));
     }
-    Ok(out.stdout.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect())
+    Ok(out.stdout.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect())
 }
 
 /// Writes AAC sound, under a temporary name until it is complete.

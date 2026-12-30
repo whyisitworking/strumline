@@ -3,6 +3,10 @@ name = "strumline"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+description = "Turns a song into a video of glowing lines that follow the strums"
+repository = "https://github.com/whyisitworking/strumline"
+readme = "../README.md"
+publish = false
 
 [dependencies]
 anyhow = "1"
@@ -18,3 +22,8 @@ skia-safe = "0.159.0"
 # Song analysis is far too slow unoptimised.
 [profile.dev]
 opt-level = 2
+
+[lints.clippy]
+# Counting by index reads better in the signal code, and as_chunks needs a very new Rust.
+needless_range_loop = "allow"
+chunks_exact_to_as_chunks = "allow"

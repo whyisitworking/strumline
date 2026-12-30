@@ -28,7 +28,15 @@ pub fn choose(strums: usize, spare: usize) -> Option<(usize, u32)> {
 fn arrowhead(order: u32) -> Vec<Spot> {
     let mut rule = String::from("A");
     for _ in 0..order {
-        rule = rule.chars().map(|c| match c { 'A' => "B-A-B", 'B' => "A+B+A", '+' => "+", _ => "-" }).collect();
+        rule = rule
+            .chars()
+            .map(|c| match c {
+                'A' => "B-A-B",
+                'B' => "A+B+A",
+                '+' => "+",
+                _ => "-",
+            })
+            .collect();
     }
     // An odd number of folds leaves the arrowhead leaning by a sixth of a turn.
     let mut sixths = (order % 2) as i32;
@@ -66,8 +74,8 @@ impl Figure {
 
     /// The lowest and highest corner of the box around it.
     pub fn bounds(&self) -> (Spot, Spot) {
-        self.points.iter().fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), p| {
-            ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])])
-        })
+        self.points
+            .iter()
+            .fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]))
     }
 }

@@ -59,7 +59,11 @@ impl Scene for Fern {
             let mut path = PathBuilder::new();
             for i in 0..=26 {
                 let p = point(behind(reach * (share + i as f64 / 26.0 / BANDS as f64)).1);
-                if i == 0 { path.move_to(p) } else { path.line_to(p) };
+                if i == 0 {
+                    path.move_to(p)
+                } else {
+                    path.line_to(p)
+                };
             }
             let strength = if k == 0 { 0.7 } else { 0.34 } + 0.6 * self.pulse.glow(t - k as f64 * 0.03);
             neon(canvas, &path.detach(), hsl(mix(62.0, 168.0, share) + self.turn, 0.85, 0.62), strength, 1.7 + k as f64 * 0.22);

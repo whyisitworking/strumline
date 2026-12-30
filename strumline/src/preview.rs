@@ -181,7 +181,9 @@ pub fn play(scene: &dyn Scene, end: f64, title: &str, sound_at: impl Fn(u32) -> 
             }
             // Only new pictures go to the screen: others would queue up and make the next ones late.
             match painter.show(heard(&player)) {
-                Some(Picture { size, pixels, .. }) => window.update_with_buffer(&pixels, size.width as usize, size.height as usize).map_err(bad)?,
+                Some(Picture { size, pixels, .. }) => {
+                    window.update_with_buffer(&pixels, size.width as usize, size.height as usize).map_err(bad)?
+                }
                 None => window.update(),
             }
         }

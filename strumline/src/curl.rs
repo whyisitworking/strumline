@@ -119,11 +119,8 @@ impl Scene for Curl {
         let (beat, glow) = (self.pulse.beat(t), self.pulse.glow(t));
         let zoom = 165.0 / (self.size)(t).exp() * (1.0 + 0.07 * beat);
         let (sin, cos) = (FRAC_PI_2 - (self.lie)(t) + 0.16 * (t * 0.13).sin()).sin_cos();
-        let p: Vec<[f64; 2]> = self
-            .shape(t)
-            .iter()
-            .map(|[x, y]| [CENTRE[0] + (x * cos - y * sin) * zoom, CENTRE[1] + (x * sin + y * cos) * zoom])
-            .collect();
+        let p: Vec<[f64; 2]> =
+            self.shape(t).iter().map(|[x, y]| [CENTRE[0] + (x * cos - y * sin) * zoom, CENTRE[1] + (x * sin + y * cos) * zoom]).collect();
         // Rounded corners: each piece runs from the middle of one step to the middle of the next.
         let half = |i: usize, j: usize| point([(p[i][0] + p[j][0]) / 2.0, (p[i][1] + p[j][1]) / 2.0]);
         let piece = |path: &mut PathBuilder, i: usize, first: bool| {

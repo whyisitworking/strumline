@@ -1,10 +1,10 @@
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use strumline::audio::{Part, decode, encode_m4a, fade_cuts, parse_time};
-use strumline::clicks::add_clicks;
 use strumline::circles::Circles;
+use strumline::clicks::add_clicks;
 use strumline::curl::Curl;
 use strumline::draw::Scene;
 use strumline::fern::Fern;
@@ -89,7 +89,7 @@ struct Hearing {
 }
 
 /// The part of the song to use, and its timings.
-fn hear(song: &PathBuf, h: &Hearing) -> Result<(Part, Timing)> {
+fn hear(song: &Path, h: &Hearing) -> Result<(Part, Timing)> {
     let part = Part { from: h.from.unwrap_or(0.0), to: h.to };
     let (timing, saved) = listen(song, &part, h.strums_from.as_deref(), h.listen_again)?;
     let source = if saved { "Using the saved timings" } else { "Listened" };
@@ -103,7 +103,7 @@ fn hear(song: &PathBuf, h: &Hearing) -> Result<(Part, Timing)> {
 }
 
 /// The sound of a part of the song, in stereo.
-fn sound(song: &PathBuf, part: &Part, rate: u32) -> Result<Vec<f32>> {
+fn sound(song: &Path, part: &Part, rate: u32) -> Result<Vec<f32>> {
     let mut sound = decode(song, rate, 2, part)?;
     fade_cuts(&mut sound, rate, 2, part);
     Ok(sound)

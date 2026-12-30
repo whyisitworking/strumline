@@ -28,7 +28,8 @@ pub fn plucks_at(times: &[f64], end: f64, level: impl Fn(usize) -> f64) -> Vec<f
         let root = [196.0, 220.0, 261.6, 293.7][n / 4 % 4];
         for i in 0..(0.6 * RATE) as usize {
             let s = i as f64 / RATE;
-            let tone: f64 = (1..14).map(|h| (s * root * h as f64 * std::f64::consts::TAU).sin() * (-s * (4.0 + 2.0 * h as f64)).exp() / h as f64).sum();
+            let tone: f64 =
+                (1..14).map(|h| (s * root * h as f64 * std::f64::consts::TAU).sin() * (-s * (4.0 + 2.0 * h as f64)).exp() / h as f64).sum();
             if let Some(x) = out.get_mut(first + i) {
                 *x += (0.2 * level(n) * tone) as f32;
             }
@@ -42,11 +43,11 @@ pub fn compare(found: &[f64], wanted: &[f64], near: f64) -> (usize, usize) {
     let mut left = found.to_vec();
     let mut hits = 0;
     for w in wanted {
-        if let Some(k) = (0..left.len()).min_by(|&a, &b| (left[a] - w).abs().total_cmp(&(left[b] - w).abs())) {
-            if (left[k] - w).abs() <= near {
-                left.remove(k);
-                hits += 1;
-            }
+        if let Some(k) = (0..left.len()).min_by(|&a, &b| (left[a] - w).abs().total_cmp(&(left[b] - w).abs()))
+            && (left[k] - w).abs() <= near
+        {
+            left.remove(k);
+            hits += 1;
         }
     }
     (hits, left.len())
@@ -59,7 +60,19 @@ pub fn strums(times: impl IntoIterator<Item = f64>) -> Vec<Strum> {
 
 pub fn timing(strums: Vec<Strum>, end: f64) -> Timing {
     let n = (end * 10.0) as usize + 1;
-    Timing { song: String::new(), from: 0.0, to: None, strums_from: None, end, bpm: None, strums, energy: vec![0.5; n], height: vec![0.5; n], punch: vec![], pitches: vec![] }
+    Timing {
+        song: String::new(),
+        from: 0.0,
+        to: None,
+        strums_from: None,
+        end,
+        bpm: None,
+        strums,
+        energy: vec![0.5; n],
+        height: vec![0.5; n],
+        punch: vec![],
+        pitches: vec![],
+    }
 }
 
 pub fn save_png(pixels: &[u8], file: &std::path::Path) {
@@ -89,7 +102,10 @@ pub fn same_as_sketch(scene: &dyn Scene, name: &str, changed: usize) {
         for y in (0..960).step_by(30) {
             for x in (0..540).step_by(30) {
                 let at = |r: usize, c: usize| ((y + r) * 540 + x + c) * 4;
-                let sum: i32 = (0..30).flat_map(|r| (0..30).map(move |c| (r, c))).map(|(r, c)| (0..3).map(|n| (ours[at(r, c) + n] as i32 - theirs[at(r, c) + n] as i32).abs()).sum::<i32>()).sum();
+                let sum: i32 = (0..30)
+                    .flat_map(|r| (0..30).map(move |c| (r, c)))
+                    .map(|(r, c)| (0..3).map(|n| (ours[at(r, c) + n] as i32 - theirs[at(r, c) + n] as i32).abs()).sum::<i32>())
+                    .sum();
                 squares += (sum >= 2700) as usize;
             }
         }

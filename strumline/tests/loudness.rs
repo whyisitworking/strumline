@@ -5,11 +5,13 @@ use strumline::loudness::{PITCHES, hear};
 #[test]
 fn every_hit_glows_as_hard_as_it_sounds() {
     // A bass drum every half second, every other one soft, over a steady hum.
-    let mut sound: Vec<f32> = (0..(10.0 * RATE) as usize).map(|i| 0.05 * (i as f64 / RATE * 330.0 * std::f64::consts::TAU).sin() as f32).collect();
+    let mut sound: Vec<f32> =
+        (0..(10.0 * RATE) as usize).map(|i| 0.05 * (i as f64 / RATE * 330.0 * std::f64::consts::TAU).sin() as f32).collect();
     for n in 0..19 {
         for i in 0..(0.15 * RATE) as usize {
             let s = i as f64 / RATE;
-            sound[((0.5 + n as f64 * 0.5) * RATE) as usize + i] += ([0.8, 0.3][n % 2] * (-s * 25.0).exp() * (s * 60.0 * std::f64::consts::TAU).sin()) as f32;
+            sound[((0.5 + n as f64 * 0.5) * RATE) as usize + i] +=
+                ([0.8, 0.3][n % 2] * (-s * 25.0).exp() * (s * 60.0 * std::f64::consts::TAU).sin()) as f32;
         }
     }
     let (punch, _) = hear(&sound);

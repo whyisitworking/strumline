@@ -67,21 +67,29 @@ impl Pulse {
             return Pulse::new(&timing.strums, timing.end);
         }
         let punch = follow(timing.punch.iter().map(|p| *p as f64).collect(), frame_rate());
-        let strums: Vec<_> = timing.strums.iter().map(|s| Strum(s.0, (0..8).map(|i| punch(s.0 + i as f64 * 0.01)).fold(0.0, f64::max))).collect();
+        let strums: Vec<_> =
+            timing.strums.iter().map(|s| Strum(s.0, (0..8).map(|i| punch(s.0 + i as f64 * 0.01)).fold(0.0, f64::max))).collect();
         let mut pulse = Pulse::new(&strums, timing.end);
         let n = pulse.glow.len();
         pulse.glow = (0..n).map(|i| punch(i as f64 / RATE)).collect();
         // Movement starts a little softer than light.
         let mut beat = 0.0;
-        pulse.beat = pulse.glow.iter().map(|g| { beat += (g - beat) * if *g > beat { 0.25 } else { 0.08 }; beat }).collect();
+        pulse.beat = pulse
+            .glow
+            .iter()
+            .map(|g| {
+                beat += (g - beat) * if *g > beat { 0.25 } else { 0.08 };
+                beat
+            })
+            .collect();
         pulse.way = way(&pulse.beat, timing.end);
         pulse
     }
 
     pub fn new(strums: &[Strum], end: f64) -> Pulse {
         let n = (end * RATE).ceil() as usize + 1;
-        let hits: Vec<_> = strums.iter().map(|s| (s.0, 0.35 + 0.65 * (s.1 as f64).clamp(0.0, 1.0).powf(0.7))).collect();
-        let raw: Vec<_> = strums.iter().map(|s| (s.0, s.1 as f64)).collect();
+        let hits: Vec<_> = strums.iter().map(|s| (s.0, 0.35 + 0.65 * s.1.clamp(0.0, 1.0).powf(0.7))).collect();
+        let raw: Vec<_> = strums.iter().map(|s| (s.0, s.1)).collect();
         let mut accents: Vec<(f64, f64)> = vec![];
         for &(t, s) in &raw {
             if s > 0.45 && accents.last().is_none_or(|a| t - a.0 > 0.33) {
@@ -176,7 +184,13 @@ pub fn colour(hex: u32, turn: f64) -> Color4f {
     if chroma == 0.0 {
         return Color4f::new(r as f32, g as f32, b as f32, 1.0);
     }
-    let hue = if max == r { (g - b) / chroma } else if max == g { (b - r) / chroma + 2.0 } else { (r - g) / chroma + 4.0 };
+    let hue = if max == r {
+        (g - b) / chroma
+    } else if max == g {
+        (b - r) / chroma + 2.0
+    } else {
+        (r - g) / chroma + 4.0
+    };
     from_hue(hue + turn / 60.0, light, chroma)
 }
 

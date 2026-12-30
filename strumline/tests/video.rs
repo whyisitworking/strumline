@@ -32,7 +32,13 @@ fn beeps(times: &[f64], end: f64) -> Vec<f32> {
 
 /// When pictures turn white, and when sound starts, in a finished file.
 fn starts(file: &std::path::Path) -> (Vec<f64>, Vec<f64>) {
-    let out = Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(file).args(["-map", "0:v", "-vf", "scale=1:1", "-f", "rawvideo", "-pix_fmt", "gray", "-"]).output().unwrap().stdout;
+    let out = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(file)
+        .args(["-map", "0:v", "-vf", "scale=1:1", "-f", "rawvideo", "-pix_fmt", "gray", "-"])
+        .output()
+        .unwrap()
+        .stdout;
     let seen = (1..out.len()).filter(|&i| out[i] > 128 && out[i - 1] <= 128).map(|i| i as f64 / DRAFT.fps as f64).collect();
     let sound = decode(file, 48_000, 1, &Part::default()).unwrap();
     let mut heard = vec![];
@@ -58,9 +64,34 @@ fn picture_and_sound_stay_together() {
     save(&Flashes(times.to_vec()), &beeps(&times, 60.0), 60.0, DRAFT, &out, |_, _| {}).unwrap();
     let (seen, heard) = starts(&out);
     together(&seen, &heard, 3);
-    let facts = Command::new("ffprobe").args(["-v", "error", "-count_frames", "-select_streams", "v", "-show_entries", "stream=codec_name,width,height,r_frame_rate,nb_read_frames,pix_fmt,color_range,color_space,color_transfer,color_primaries", "-of", "default=nw=1"]).arg(&out).output().unwrap();
+    let facts = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-count_frames",
+            "-select_streams",
+            "v",
+            "-show_entries",
+            "stream=codec_name,width,height,r_frame_rate,nb_read_frames,pix_fmt,color_range,color_space,color_transfer,color_primaries",
+            "-of",
+            "default=nw=1",
+        ])
+        .arg(&out)
+        .output()
+        .unwrap();
     let facts = String::from_utf8(facts.stdout).unwrap();
-    for wanted in ["codec_name=h264", "width=540", "height=960", "r_frame_rate=30/1", "nb_read_frames=1800", "pix_fmt=yuv420p", "color_range=tv", "color_space=bt709", "color_transfer=bt709", "color_primaries=bt709"] {
+    for wanted in [
+        "codec_name=h264",
+        "width=540",
+        "height=960",
+        "r_frame_rate=30/1",
+        "nb_read_frames=1800",
+        "pix_fmt=yuv420p",
+        "color_range=tv",
+        "color_space=bt709",
+        "color_transfer=bt709",
+        "color_primaries=bt709",
+    ] {
         assert!(facts.contains(wanted), "{wanted} is missing from:\n{facts}");
     }
     assert_eq!(std::fs::read_dir(out.parent().unwrap()).unwrap().count(), 1, "only the video is left");
@@ -107,14 +138,24 @@ fn full_size_keeps_its_colours_and_speed() {
     let out = folder("full").join("full.mp4");
     save(&Orange, &beeps(&[0.5], 2.5), 2.0, FULL, &out, |_, _| {}).unwrap();
     let ask = |what: &str| {
-        let out = Command::new("ffprobe").args(["-v", "error", "-count_frames", "-show_entries", what, "-of", "csv=p=0"]).arg(&out).output().unwrap();
+        let out = Command::new("ffprobe")
+            .args(["-v", "error", "-count_frames", "-show_entries", what, "-of", "csv=p=0"])
+            .arg(&out)
+            .output()
+            .unwrap();
         String::from_utf8(out.stdout).unwrap()
     };
     let facts = ask("stream=width,height,r_frame_rate,nb_read_frames");
     assert!(facts.contains("1080,1920,60/1,120"), "{facts}");
     let long: Vec<f64> = ask("stream=duration").lines().map(|l| l.trim_matches(',').parse().unwrap()).collect();
     assert!(long.len() == 2 && long.iter().all(|d| (d - 2.0).abs() < 0.03), "{long:?}");
-    let pixel = Command::new("ffmpeg").args(["-v", "error", "-ss", "1", "-i"]).arg(&out).args(["-frames:v", "1", "-vf", "scale=1:1:in_color_matrix=bt709,format=rgb24", "-f", "rawvideo", "-"]).output().unwrap().stdout;
+    let pixel = Command::new("ffmpeg")
+        .args(["-v", "error", "-ss", "1", "-i"])
+        .arg(&out)
+        .args(["-frames:v", "1", "-vf", "scale=1:1:in_color_matrix=bt709,format=rgb24", "-f", "rawvideo", "-"])
+        .output()
+        .unwrap()
+        .stdout;
     assert!(pixel.iter().zip([255, 153, 77]).all(|(a, b)| a.abs_diff(b) <= 4), "{pixel:?}");
 }
 
@@ -163,7 +204,10 @@ fn a_preview_is_not_a_draft() {
     let tool = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_strumline")).args(args).output().unwrap();
     let refused = tool(&["song.mp3", "--visual", "curl", "--preview", "--draft"]);
     let said = String::from_utf8(refused.stderr).unwrap();
-    assert!(!refused.status.success() && said.contains("--preview") && said.contains("--draft") && said.contains("cannot be used"), "{said}");
+    assert!(
+        !refused.status.success() && said.contains("--preview") && said.contains("--draft") && said.contains("cannot be used"),
+        "{said}"
+    );
     let help = String::from_utf8(tool(&["--help"]).stdout).unwrap();
     assert!(help.contains("--preview") && help.contains("Play it in a window instead of making a video"), "{help}");
 }

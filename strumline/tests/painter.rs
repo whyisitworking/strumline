@@ -152,8 +152,10 @@ impl Scene for Broken {
 #[test]
 #[should_panic(expected = "a picture could not be drawn")]
 fn a_scene_that_fails_does_not_leave_a_black_window() {
-    Painter::run(&Broken, 100.0, DRAFT, |p| loop {
-        p.show(0.0);
-        std::thread::sleep(Duration::from_millis(1));
+    Painter::run(&Broken, 100.0, DRAFT, |p| {
+        loop {
+            p.show(0.0);
+            std::thread::sleep(Duration::from_millis(1));
+        }
     });
 }

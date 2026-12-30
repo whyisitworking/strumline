@@ -20,7 +20,7 @@ struct Song {
 
 /// The approved timings.
 fn song() -> Song {
-    let notes: serde_json::Value = serde_json::from_str(include_str!("../../design/reference/notes.json")).unwrap();
+    let notes: serde_json::Value = serde_json::from_str(include_str!("notes.json")).unwrap();
     let number = |v: &serde_json::Value| v.as_f64().unwrap();
     let list = |key: &str| notes[key].as_array().unwrap().clone();
     Song {
@@ -39,7 +39,12 @@ fn unfurl_looks_like_its_sketch() {
         for k in -6..=6 {
             let u = (t + k as f64 * 0.6).clamp(0.0, end - 0.01);
             let part = parts.iter().find(|p| u < p.2).or(parts.last()).unwrap();
-            let level = match part.0.as_str() { "verse" => 0.4, "chorus" => 1.0, "break" => 0.2, _ => 0.05 };
+            let level = match part.0.as_str() {
+                "verse" => 0.4,
+                "chorus" => 1.0,
+                "break" => 0.2,
+                _ => 0.05,
+            };
             let g = (-((k * k) as f64) / 14.0).exp();
             sum += level * g;
             weight += g;
@@ -54,8 +59,21 @@ fn the_curl_looks_like_its_sketch() {
     let Song { strums, parts, end, .. } = song();
     let e: Vec<f64> = parts.iter().map(|p| p.1).collect();
     let keys = [
-        (0.0, 3.0), (e[1], 24.0), (e[2] - 3.0, 52.0), (e[2] + 7.0, 88.0), (e[3] - 2.0, 97.0), (e[3] + 8.0, 64.0), (e[4] - 2.0, 58.0), (e[4] + 8.0, 91.0),
-        (e[5] - 2.0, 99.0), (e[5] + 12.0, 36.0), (e[6] - 14.0, 12.0), (e[6] - 1.0, 50.0), (e[6] + 9.0, 90.0), (e[7] + 2.0, 97.0), (end - 0.5, 4.0),
+        (0.0, 3.0),
+        (e[1], 24.0),
+        (e[2] - 3.0, 52.0),
+        (e[2] + 7.0, 88.0),
+        (e[3] - 2.0, 97.0),
+        (e[3] + 8.0, 64.0),
+        (e[4] - 2.0, 58.0),
+        (e[4] + 8.0, 91.0),
+        (e[5] - 2.0, 99.0),
+        (e[5] + 12.0, 36.0),
+        (e[6] - 14.0, 12.0),
+        (e[6] - 1.0, 50.0),
+        (e[6] + 9.0, 90.0),
+        (e[7] + 2.0, 97.0),
+        (end - 0.5, 4.0),
     ];
     let angle = move |t: f64| match keys.iter().position(|k| t < k.0) {
         Some(i) => mix(keys[i - 1].1, keys[i].1, ease((t - keys[i - 1].0) / (keys[i].0 - keys[i - 1].0))),
@@ -91,7 +109,13 @@ fn the_curl_follows_how_full_the_music_is() {
     // Quiet, then full, then in between.
     let mut song = timing(strums((0..500).map(|i| i as f64 * 0.24)), 120.0);
     for (i, e) in song.energy.iter_mut().enumerate() {
-        *e = if i < 400 { 0.05 } else if i < 800 { 1.0 } else { 0.5 };
+        *e = if i < 400 {
+            0.05
+        } else if i < 800 {
+            1.0
+        } else {
+            0.5
+        };
     }
     let curl = Curl::from_timing(&song, 0.0);
     let at = [0.0, 25.0, 60.0, 100.0, 119.5].map(|t| curl.angle(t));
@@ -123,7 +147,7 @@ fn unfurl_opens_as_the_music_fills() {
         let mut song = timing(vec![], 10.0);
         song.energy.fill(energy);
         let pixels = picture(&Unfurl::from_timing(&song, 0.0), 5.0, DRAFT);
-        pixels.chunks_exact(540 * 4).filter(|row| row.iter().enumerate().any(|(i, v)| i % 4 < 3 && *v > 40)).count()
+        pixels.as_chunks::<{ 540 * 4 }>().0.iter().filter(|row| row.iter().enumerate().any(|(i, v)| i % 4 < 3 && *v > 40)).count()
     };
     let (quiet, full) = (height(0.0), height(1.0));
     println!("{quiet} and {full} pixels high");
@@ -158,7 +182,7 @@ fn every_visual_answers_the_strums() {
     let (with, without) = (all(&timing(strums([4.8]), 10.0), 0.0), all(&timing(vec![], 10.0), 0.0));
     for (n, (a, b)) in with.iter().zip(&without).enumerate() {
         let (a, b) = (picture(&**a, 5.0, DRAFT), picture(&**b, 5.0, DRAFT));
-        let changed = a.chunks_exact(4).zip(b.chunks_exact(4)).filter(|(a, b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 40)).count();
+        let changed = a.as_chunks::<4>().0.iter().zip(b.chunks_exact(4)).filter(|(a, b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 40)).count();
         println!("visual {n}: {changed} pixels");
         assert!(changed > 100, "visual {n}: only {changed} pixels change");
     }
@@ -170,7 +194,13 @@ fn every_colour_can_be_turned() {
     let song = timing(strums([1.0, 2.0, 3.0, 4.0, 4.8]), 10.0);
     for (n, (plain, turned)) in all(&song, 0.0).iter().zip(all(&song, 120.0)).enumerate() {
         let (a, b) = (picture(&**plain, 5.0, DRAFT), picture(&*turned, 5.0, DRAFT));
-        let off = a.chunks_exact(4).zip(b.chunks_exact(4)).flat_map(|(a, b)| [a[2].abs_diff(b[1]), a[1].abs_diff(b[0]), a[0].abs_diff(b[2])]).max();
+        let off = a
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(b.chunks_exact(4))
+            .flat_map(|(a, b)| [a[2].abs_diff(b[1]), a[1].abs_diff(b[0]), a[0].abs_diff(b[2])])
+            .max();
         assert!(off <= Some(2), "visual {n}: {off:?}");
     }
 }
@@ -192,7 +222,7 @@ fn any_song_can_be_drawn() {
         for (n, scene) in all(&song, 90.0).iter().enumerate() {
             for t in [0.0, 0.01, end / 2.0, end] {
                 let pixels = picture(&**scene, t, DRAFT);
-                let lit = pixels.chunks_exact(4).filter(|p| p[..3].iter().any(|v| *v > 60)).count();
+                let lit = pixels.as_chunks::<4>().0.iter().filter(|p| p[..3].iter().any(|v| *v > 60)).count();
                 assert!(lit > 20 && lit < 540 * 960 / 3, "visual {n} at {t} of {end} s: {lit} lit pixels");
             }
         }

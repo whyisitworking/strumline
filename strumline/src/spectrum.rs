@@ -35,8 +35,7 @@ pub fn spectrum(samples: &[f32], size: usize) -> Spectrum {
     let mut padded = vec![0.0; size / 2];
     padded.extend_from_slice(samples);
     padded.resize(samples.len() + size, 0.0);
-    let window: Vec<f32> =
-        (0..size).map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / (size - 1) as f32).cos()).collect();
+    let window: Vec<f32> = (0..size).map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / (size - 1) as f32).cos()).collect();
     let fft = RealFftPlanner::<f32>::new().plan_fft_forward(size);
     let (mut input, mut output) = (fft.make_input_vec(), fft.make_output_vec());
     let bins = size / 2 + 1;

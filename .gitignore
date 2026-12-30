@@ -1,11 +1,13 @@
-# Songs and videos are private: they never leave this Mac.
-listening/
+# Songs and videos stay out of the repository.
 *.mp3
 *.m4a
 *.wav
 *.mp4
 *.mov
+listening/
+
 target/
+__pycache__/
 .DS_Store
 .claude/
 .omc/

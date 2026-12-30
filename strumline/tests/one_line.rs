@@ -7,7 +7,7 @@ use strumline::video::{DRAFT, picture};
 
 /// The song and camera of the approved sketch.
 fn sketch() -> OneLine {
-    let notes: serde_json::Value = serde_json::from_str(include_str!("../../design/reference/notes.json")).unwrap();
+    let notes: serde_json::Value = serde_json::from_str(include_str!("notes.json")).unwrap();
     let pairs = |key: &str| -> Vec<(f64, f64)> {
         notes[key].as_array().unwrap().iter().map(|p| (p[0].as_f64().unwrap(), p[1].as_f64().unwrap())).collect()
     };
@@ -51,12 +51,19 @@ fn the_light_moves_smoothly_however_dense_the_strums() {
 fn the_whole_figure_ends_inside_the_picture() {
     let even = |n: usize, from: f64, to: f64| strums((0..n).map(move |i| from + (to - from) * i as f64 / (n - 1) as f64));
     // Whole songs, a short part, and strums that run to the very end or stop long before it.
-    for (list, end) in [(even(726, 0.5, 177.0), 179.0), (even(907, 0.2, 180.0), 180.0), (even(2000, 0.2, 399.0), 400.0), (even(100, 0.1, 25.0), 25.0), (even(300, 0.5, 60.0), 120.0)] {
+    for (list, end) in [
+        (even(726, 0.5, 177.0), 179.0),
+        (even(907, 0.2, 180.0), 180.0),
+        (even(2000, 0.2, 399.0), 400.0),
+        (even(100, 0.1, 25.0), 25.0),
+        (even(300, 0.5, 60.0), 120.0),
+    ] {
         let count = list.len();
         let line = OneLine::from_timing(&timing(list, end), 0.0).unwrap();
         assert!(line.along(end) > line.steps() as f64 - 1e-6, "{count} strums: the line is not finished");
         let pixels = picture(&line, end - 1.0 / 60.0, DRAFT);
-        let lit: Vec<(usize, usize)> = pixels.chunks_exact(4).enumerate().filter(|(_, p)| p[..3].iter().any(|v| *v > 60)).map(|(i, _)| (i % 540, i / 540)).collect();
+        let lit: Vec<(usize, usize)> =
+            pixels.chunks_exact(4).enumerate().filter(|(_, p)| p[..3].iter().any(|v| *v > 60)).map(|(i, _)| (i % 540, i / 540)).collect();
         let (left, right) = (lit.iter().map(|p| p.0).min().unwrap(), lit.iter().map(|p| p.0).max().unwrap());
         let (top, bottom) = (lit.iter().map(|p| p.1).min().unwrap(), lit.iter().map(|p| p.1).max().unwrap());
         println!("{count} strums, {} steps: {left} to {right} across, {top} to {bottom} down", line.steps());
