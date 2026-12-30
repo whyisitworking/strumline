@@ -110,17 +110,23 @@ impl Parts {
 
     /// Joins pieces into `out` with sound written by `sound`, without encoding the pictures again.
     pub fn join(&self, keys: &[String], out: &Path, sound: impl FnOnce(&mut dyn Write) -> Result<()>) -> Result<()> {
+        self.join_as(false, keys, out, sound)
+    }
+
+    /// The same for pieces that are all HDR, or all not.
+    pub fn join_as(&self, hdr: bool, keys: &[String], out: &Path, sound: impl FnOnce(&mut dyn Write) -> Result<()>) -> Result<()> {
         let said = || format!("Could not write {}", out.display());
         let list = Leftover(self.folder.join("join.txt"));
         let lines: String = keys.iter().map(|k| format!("file {k}.mp4\n")).collect();
         std::fs::write(&list.0, format!("ffconcat version 1.0\n{lines}")).with_context(said)?;
         // ffmpeg runs inside the folder, so that nothing in the folder's name can be read as something else.
         let part = Leftover(std::path::absolute(out.with_extension("part.mp4")).with_context(said)?);
-        self.run(&part.0, sound).with_context(said)?;
+        self.run(hdr, &part.0, sound).with_context(said)?;
         std::fs::rename(&part.0, out).with_context(said)
     }
 
-    fn run(&self, out: &Path, sound: impl FnOnce(&mut dyn Write) -> Result<()>) -> Result<()> {
+    fn run(&self, hdr: bool, out: &Path, sound: impl FnOnce(&mut dyn Write) -> Result<()>) -> Result<()> {
+        let [matrix, colours, curve] = if hdr { ["bt2020nc", "bt2020", "smpte2084"] } else { ["bt709"; 3] };
         let mut child = start(
             Command::new("ffmpeg")
                 .current_dir(&self.folder)
@@ -128,7 +134,8 @@ impl Parts {
                 .args(["-v", "error", "-xerror", "-y", "-f", "concat", "-safe", "1", "-i", "join.txt"])
                 .args(["-f", "f32le", "-ar", &SOUND_RATE.to_string(), "-ac", "2", "-i", "-"])
                 .args(["-map", "0:v", "-map", "1:a", "-c:v", "copy"])
-                .args(["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"])
+                .args(["-colorspace", matrix, "-color_primaries", colours, "-color_trc", curve, "-color_range", "tv"])
+                .args(if hdr { &["-tag:v", "hvc1"][..] } else { &[] })
                 .args(["-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", "-f", "mp4"])
                 .arg(file_url(out))
                 .stdin(Stdio::piped())

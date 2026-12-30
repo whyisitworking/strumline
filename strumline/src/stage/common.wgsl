@@ -66,5 +66,6 @@ fn mist(t: texture_2d<f32>, v: View, at: vec2f) -> f32 {
 // Dark corners, then the figure over the scene. `scene` and `figure` are ready for the screen.
 fn together(v: View, at: vec2f, scene: vec3f, figure: vec3f) -> vec4f {
     let away = (at - vec2f(v.left + v.wide / 2, v.top + v.high / 2)) / vec2f(1250, 900);
-    return vec4f(screen(scene * (1 - 0.42 * min(dot(away, away), 1)), figure), 1);
+    // Only in HDR is the figure brighter than white, which `screen` leaves out.
+    return vec4f(screen(scene * (1 - 0.42 * min(dot(away, away), 1)), figure) + max(figure - 1, vec3f(0)), 1);
 }

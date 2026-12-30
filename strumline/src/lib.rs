@@ -1,6 +1,7 @@
 //! Turns a song into a video of glowing lines that follow its strums.
 pub mod audio;
 pub mod beat;
+pub mod bright;
 pub mod circles;
 pub mod clicks;
 pub mod curl;

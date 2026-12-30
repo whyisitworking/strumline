@@ -1,5 +1,6 @@
 //! Pictures and sound in, a finished MP4 out.
 use crate::audio::{file_url, start};
+use crate::bright::{encoded, ordinary};
 use crate::draw::{SHORT, Scene};
 use crate::film::Film;
 use crate::flicker::{Flicker, Watch, squares};
@@ -126,6 +127,32 @@ pub fn draw_pictures(
     drawn.with_context(|| format!("Could not write {}", out.display()))
 }
 
+/// H.264, which plays everywhere.
+fn for_all(command: &mut Command, size: Size, grain: bool) {
+    command
+        .args(["-vf", "scale=in_range=pc:out_range=tv:out_color_matrix=bt709,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709"])
+        .args(["-c:v", "libx264", "-preset", "medium"])
+        // Without grain, extra bits for the dark parts keep the soft glows free of bands.
+        .args(if grain { ["-crf", "17", "-aq-mode", "1"] } else { ["-crf", "15", "-aq-mode", "3"] })
+        .args(["-g", &(size.fps / 2).to_string(), "-flags", "+cgop"])
+        .args(["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]);
+}
+
+/// HDR10: H.265 with 10 bits, and word of how bright it gets.
+fn for_hdr(command: &mut Command, size: Size, grain: bool) {
+    let about = format!(
+        "log-level=error:keyint={}:open-gop=0:aq-mode={}:repeat-headers=1:hdr10=1:max-cll=1000,400\
+         :master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,50)",
+        size.fps / 2,
+        if grain { 1 } else { 3 }
+    );
+    command
+        .args(["-vf", "scale=in_range=pc:out_range=tv:out_color_matrix=bt2020,format=yuv420p10le,setparams=range=tv:colorspace=bt2020nc:color_primaries=bt2020:color_trc=smpte2084"])
+        .args(["-c:v", "libx265", "-preset", "fast", "-tag:v", "hvc1", "-crf", if grain { "18" } else { "16" }])
+        .args(["-x265-params", &about])
+        .args(["-colorspace", "bt2020nc", "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-color_range", "tv"]);
+}
+
 fn write(
     film: &(impl Film + ?Sized),
     frames: Range<usize>,
@@ -134,8 +161,9 @@ fn write(
     samples: Option<&Path>,
     progress: impl Fn(usize, usize),
 ) -> Result<Flicker> {
+    let bright = film.is_bright();
     let mut command = Command::new("ffmpeg");
-    command.args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr0"]).args([
+    command.args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", if bright { "rgb48le" } else { "bgr0" }]).args([
         "-s",
         &format!("{}x{}", size.width, size.height),
         "-r",
@@ -147,14 +175,13 @@ fn write(
         command.args(["-f", "f32le", "-ar", &SOUND_RATE.to_string(), "-ac", "2", "-i"]).arg(file_url(samples));
         command.args(["-map", "0:v", "-map", "1:a"]);
     }
+    if bright {
+        for_hdr(&mut command, size, film.has_grain());
+    } else {
+        for_all(&mut command, size, film.has_grain());
+    }
     let mut child = start(
         command
-            .args(["-vf", "scale=in_range=pc:out_range=tv:out_color_matrix=bt709,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709"])
-            .args(["-c:v", "libx264", "-preset", "medium"])
-            // Without grain, extra bits for the dark parts keep the soft glows free of bands.
-            .args(if film.has_grain() { ["-crf", "17", "-aq-mode", "1"] } else { ["-crf", "15", "-aq-mode", "3"] })
-            .args(["-g", &(size.fps / 2).to_string(), "-flags", "+cgop"])
-            .args(["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"])
             .args(["-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", "-f", "mp4"])
             .arg(file_url(out))
             .stdin(Stdio::piped())
@@ -177,8 +204,16 @@ fn write(
                 let (give, take) = sync_channel(2);
                 let artist = scope.spawn(move || {
                     for i in (w..frames).step_by(workers) {
-                        let picture = film.picture((first + i) as f64 / size.fps as f64, size);
-                        let light = squares(&picture, size);
+                        let t = (first + i) as f64 / size.fps as f64;
+                        let (picture, light) = if bright {
+                            // Flicker is that of an ordinary screen: its limit was made for that.
+                            let light = film.light(t, size);
+                            (encoded(&light), squares(&ordinary(&light), size))
+                        } else {
+                            let picture = film.picture(t, size);
+                            let light = squares(&picture, size);
+                            (picture, light)
+                        };
                         if give.send((picture, light)).is_err() {
                             return; // ffmpeg stopped
                         }

@@ -1,4 +1,5 @@
 //! Several figures over the time of one video. Each is seen as much as the timeline says.
+use crate::bright::{VALUES, half, light};
 use crate::draw::Scene;
 use crate::film::Film;
 use crate::stage::{Actor, Role, Stage};
@@ -46,13 +47,31 @@ impl Film for OnBlack<'_> {
         }
         sum
     }
+
+    fn light(&self, t: f64, size: Size) -> Vec<u16> {
+        let mut sum = vec![0f32; size.width as usize * size.height as usize * 4];
+        for (figure, strength, inside) in seen(self.timeline, &self.figures, t) {
+            for (sum, v) in sum.iter_mut().zip(light(figure, inside, size)) {
+                *sum += strength as f32 * VALUES[v as usize].powf(2.2);
+            }
+        }
+        sum.iter().map(|v| half(v.powf(1.0 / 2.2))).collect()
+    }
+}
+
+impl InScene<'_> {
+    fn roles(&self, t: f64) -> Vec<Role<'_>> {
+        seen(self.timeline, &self.actors, t).map(|(actor, strength, inside)| Role { actor, inside, strength }).collect()
+    }
 }
 
 impl Film for InScene<'_> {
     fn picture(&self, t: f64, size: Size) -> Vec<u8> {
-        let roles: Vec<Role> =
-            seen(self.timeline, &self.actors, t).map(|(actor, strength, inside)| Role { actor, inside, strength }).collect();
-        self.stage.with(&roles, t, size)
+        self.stage.with(&self.roles(t), t, size)
+    }
+
+    fn light(&self, t: f64, size: Size) -> Vec<u16> {
+        self.stage.light_with(&self.roles(t), t, size)
     }
 
     fn has_grain(&self) -> bool {

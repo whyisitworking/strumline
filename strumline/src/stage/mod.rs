@@ -12,6 +12,7 @@ mod star_chart;
 mod stars;
 pub mod survey;
 
+use crate::bright::light;
 use crate::draw::Scene;
 use crate::film::Film;
 use crate::video::{Size, picture};
@@ -251,7 +252,7 @@ impl Stage {
         let actor = stage.actor(figure, end, 0.0, &wish);
         stage.figures.push(actor);
         // One picture to try, because a picture needs more than the scene does.
-        stage.gpu.careful(|| stage.draw(&stage.own(0.0), 0.0, size)).flatten().with_context(|| too_large(size))?;
+        stage.gpu.careful(|| stage.draw(&stage.own(0.0), 0.0, size, false)).flatten().with_context(|| too_large(size))?;
         Ok(stage)
     }
 
@@ -284,7 +285,7 @@ impl Stage {
         });
         let (tools, plates, backdrop) = made.with_context(|| too_large(size))??;
         let stage = Stage { gpu, tools, backdrop, plates, rules, home, plane, end, size, grain: GRAIN, figures: vec![] };
-        stage.gpu.careful(|| stage.draw(&[], 0.0, size)).flatten().with_context(|| too_large(size))?;
+        stage.gpu.careful(|| stage.draw(&[], 0.0, size, false)).flatten().with_context(|| too_large(size))?;
         Ok(stage)
     }
 
@@ -304,7 +305,12 @@ impl Stage {
 
     /// The picture of the scene at the moment `t` of the video, lit by these figures.
     pub fn with(&self, roles: &[Role], t: f64, size: Size) -> Vec<u8> {
-        self.draw(roles, t, size).expect("the graphics chip stopped")
+        self.draw(roles, t, size, false).expect("the graphics chip stopped")
+    }
+
+    /// The same with light brighter than white, as `bright` describes.
+    pub fn light_with(&self, roles: &[Role], t: f64, size: Size) -> Vec<u16> {
+        bytemuck::pod_collect_to_vec(&self.draw(roles, t, size, true).expect("the graphics chip stopped"))
     }
 
     /// The figures that the stage was made with, at a moment.
@@ -338,6 +344,12 @@ impl Stage {
     }
 }
 
+/// A figure on its page, for an ordinary picture or a bright one.
+enum Drawn {
+    Bytes(Vec<u8>),
+    Light(Vec<u16>),
+}
+
 fn too_large(size: Size) -> String {
     format!("The graphics chip of this Mac cannot make pictures of {} x {}. Choose a smaller size.", size.width, size.height)
 }
@@ -359,13 +371,17 @@ impl Film for Stage {
         self.with(&self.own(t), t, size)
     }
 
+    fn light(&self, t: f64, size: Size) -> Vec<u16> {
+        self.light_with(&self.own(t), t, size)
+    }
+
     fn has_grain(&self) -> bool {
         true
     }
 }
 
 impl Stage {
-    fn draw(&self, roles: &[Role], t: f64, size: Size) -> Option<Vec<u8>> {
+    fn draw(&self, roles: &[Role], t: f64, size: Size, bright: bool) -> Option<Vec<u8>> {
         let (w, h) = (size.width as u32, size.height as u32);
         // The light pictures were cut for one shape of frame.
         debug_assert!((self.size.width * size.height - self.size.height * size.width).abs() <= self.size.width.max(self.size.height) * 2);
@@ -383,12 +399,19 @@ impl Stage {
         // The figures are drawn before the graphics chip is asked for anything.
         let drawn = page.width.ceil().clamp(DRAWN, DRAWN_MOST) as i32;
         let drawn = Size { width: drawn, height: (drawn as f64 * 16.0 / 9.0).ceil() as i32, fps: size.fps };
-        let figures: Vec<(&Role, Vec<u8>, Colours)> = roles
+        let figures: Vec<(&Role, Drawn, Colours)> = roles
             .iter()
-            .map(|role| (role, picture(&*role.actor.figure, role.inside, drawn), role.actor.survey.colours(role.inside)))
+            .map(|role| {
+                let figure = &*role.actor.figure;
+                let pixels = match bright {
+                    true => Drawn::Light(light(figure, role.inside, drawn)),
+                    false => Drawn::Bytes(picture(figure, role.inside, drawn)),
+                };
+                (role, pixels, role.actor.survey.colours(role.inside))
+            })
             .collect();
 
-        self.gpu.try_frame(size, |frame| {
+        self.gpu.try_frame(size, bright, |frame| {
             let maps = self.plates.as_ref().map_or(&self.tools.clear, |plates| &plates.maps);
             let in_units = page.in_units(&window);
             // The scene takes its own size from the figure, so without one it needs an empty picture.
@@ -398,7 +421,11 @@ impl Stage {
             for (role, pixels, colours) in &figures {
                 let actor = role.actor;
                 mix.add(colours, actor.gain * role.strength as f32);
-                let raw = frame.upload(drawn.width as u32, drawn.height as u32, pixels);
+                let (wide, high) = (drawn.width as u32, drawn.height as u32);
+                let raw = match pixels {
+                    Drawn::Bytes(pixels) => frame.upload(wide, high, pixels),
+                    Drawn::Light(light) => frame.upload_light(wide, high, light),
+                };
                 let placed = frame.texture(w, h);
                 let numbers = Placing {
                     view,

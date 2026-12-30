@@ -7,6 +7,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use strumline::audio::decode;
+use strumline::bright::Bright;
 use strumline::draw::Scene;
 use strumline::figure::FEWEST;
 use strumline::film::Film;
@@ -213,6 +214,7 @@ fn plain(all: &Group, songs: &[(PathBuf, Group)], folder: &Path, normal: bool) -
             ("strums", ""),
             ("out", ""),
             ("fps", "60"),
+            ("hdr", "off"),
             ("width", width),
             ("height", height),
         ];
@@ -522,7 +524,7 @@ fn render(asked: Asked, plan: Plan, mut kept: Kept) -> Result<()> {
     let finished = draw_missing(&asked, &plan, &parts, &missing).and_then(|()| {
         println!("Joining");
         parts
-            .join(&keys, &video, |pipe| write_sound(&asked, &plan.timeline, pipe))
+            .join_as(asked.hdr, &keys, &video, |pipe| write_sound(&asked, &plan.timeline, pipe))
             .with_context(|| format!("If a piece is damaged, delete {} and run again", folder.display()))
     });
     if finished.is_err() && stopped() {
@@ -599,6 +601,7 @@ fn draw_missing(asked: &Asked, plan: &Plan, parts: &Parts, missing: &[(&Piece, &
             Some(stage) => Box::new(InScene { timeline, stage, actors: actors.iter().map(|(&i, actor)| (i, actor)).collect() }),
             None => Box::new(OnBlack { timeline, figures: figures.iter().map(|(&i, figure)| (i, &**figure)).collect() }),
         };
+        let film = if asked.hdr { Box::new(Bright(film)) } else { film };
         parts.make(key, |out| {
             let flicker = draw_pictures(&*film, piece.first..piece.first + piece.frames, size, out, |done, _| {
                 let done = before + done;

@@ -5,6 +5,7 @@ use crate::timing::Timing;
 use crate::video::Size;
 use skia_safe::gradient::{Colors, Gradient, Interpolation, shaders};
 use skia_safe::{BlendMode, Canvas, Color, Color4f, Paint, PaintCap, PaintJoin, PaintStyle, Path, Point, Rect, Shader, TileMode};
+use std::cell::Cell;
 
 /// The middle of a figure, in the units that figures are drawn in. `Page::enter` moves it to where it belongs in the video.
 pub const CENTRE: [f64; 2] = [270.0, 430.0];
@@ -270,8 +271,20 @@ fn from_hue(hue: f64, light: f64, chroma: f64) -> Color4f {
     Color4f::new(part(0.0), part(4.0), part(2.0), 1.0)
 }
 
+thread_local! {
+    /// How much of its light everything is drawn with.
+    static SHARE: Cell<f64> = const { Cell::new(1.0) };
+}
+
+/// Draws everything with only this share of its light, so that a lot of it can add up.
+pub fn faintly(share: f64, draw: impl FnOnce()) {
+    SHARE.set(share);
+    draw();
+    SHARE.set(1.0);
+}
+
 fn light(colour: Color4f, strength: f64) -> Paint {
-    let mut paint = Paint::new(Color4f { a: strength.clamp(0.0, 1.0) as f32, ..colour }, None);
+    let mut paint = Paint::new(Color4f { a: (strength.clamp(0.0, 1.0) * SHARE.get()) as f32, ..colour }, None);
     paint.set_anti_alias(true).set_blend_mode(BlendMode::Plus).set_dither(true);
     paint
 }

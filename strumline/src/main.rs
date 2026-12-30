@@ -5,6 +5,7 @@ use std::io::Write;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use strumline::audio::{Part, decode, encode_m4a, fade_cuts, parse_time};
+use strumline::bright::Bright;
 use strumline::circles::Circles;
 use strumline::clicks::add_clicks;
 use strumline::curl::Curl;
@@ -13,7 +14,7 @@ use strumline::fern::Fern;
 use strumline::film::Film;
 use strumline::flicker::LIMIT;
 use strumline::language::{
-    Colour, Group, Item, PLACING, SETTINGS, WHOLE, arrange, colour, command, fps, item, nearest, number, part, part_value, scene,
+    Colour, Group, Item, PLACING, SETTINGS, WHOLE, arrange, colour, command, fps, hdr, item, nearest, number, part, part_value, scene,
 };
 use strumline::look::Look;
 use strumline::loudness;
@@ -117,6 +118,8 @@ struct Wish {
 struct Asked {
     songs: Vec<Wish>,
     size: Size,
+    /// Light brighter than white, for screens that can show it.
+    hdr: bool,
     /// How the size is called in the name of the file.
     shape: String,
     /// Where to save the video. `None` is beside the song.
@@ -130,6 +133,7 @@ fn check(name: &str, value: &str) -> Result<()> {
         "colour" => drop(colour(value)?),
         "scene" => drop(scene(value)?),
         "fps" => drop(fps(value)?),
+        "hdr" => drop(hdr(value)?),
         "size" | "x" | "y" | "join" | "width" | "height" => drop(number(name, value)?),
         "part" => drop(part(value)?),
         // Files are looked for once it is known which settings count.
@@ -305,7 +309,12 @@ fn ask(mut all: Group, mut songs: Vec<(PathBuf, Group)>, cli: &Cli) -> Result<As
     }
 
     let scene = wishes[0].place.is_some();
-    let (size, shape) = shape(&all, scene, cli.draft)?;
+    let (size, mut shape) = shape(&all, scene, cli.draft)?;
+    let hdr = all.get("hdr").map(|value| hdr(value)).transpose()?.unwrap_or(false);
+    if hdr {
+        shape += "-hdr";
+    }
+    ensure!(!hdr || cli.still.is_empty(), "Pictures cannot be HDR. Leave out hdr=on or --still.");
     ensure!(!several || !cli.preview, "--preview is for one song. Leave it out, or give one song.");
     ensure!(!several || cli.still.is_empty(), "--still is for one song. Leave it out, or give one song.");
 
@@ -325,7 +334,7 @@ fn ask(mut all: Group, mut songs: Vec<(PathBuf, Group)>, cli: &Cli) -> Result<As
         let saves = wishes.len() == 1 && cli.still.is_empty() && !cli.preview && !cli.check;
         check_out(out, &songs, &tracks, saves && !cli.force)?;
     }
-    Ok(Asked { songs: wishes, size, shape, out })
+    Ok(Asked { songs: wishes, size, hdr, shape, out })
 }
 
 /// Refuses a place where the video cannot or should not be saved.
@@ -487,7 +496,7 @@ fn main() -> Result<()> {
     if asked.songs.len() > 1 || cli.check {
         return several::from_command(&cli, asked);
     }
-    let Asked { mut songs, size, shape, out } = asked;
+    let Asked { mut songs, size, hdr, shape, out } = asked;
     let wish = songs.remove(0);
     for time in &cli.still {
         parse_time(time)?;
@@ -512,6 +521,7 @@ fn main() -> Result<()> {
         }
         None => Box::new(scene),
     };
+    let film = if hdr { Box::new(Bright(film)) } else { film };
     if cli.preview {
         let title = format!("{} - {}", song.file_stem().unwrap_or_default().display(), visual.name());
         return play(&*film, timing.end, size, &title, |rate| sound(song, &part, rate));

@@ -12,6 +12,7 @@ pub struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     show: Shader,
+    show_light: Shader,
     /// Working textures that no picture is using now.
     spare: Mutex<Vec<Desk>>,
 }
@@ -52,7 +53,8 @@ impl Gpu {
         let wanted = wgpu::DeviceDescriptor { required_limits: adapter.limits(), ..Default::default() };
         let (device, queue) = pollster::block_on(adapter.request_device(&wanted)).context(NONE)?;
         let show = compile(&device, "show", include_str!("show.wgsl"));
-        Ok(Gpu { device, queue, show, spare: Mutex::default() })
+        let show_light = compile(&device, "show_light", include_str!("show_light.wgsl"));
+        Ok(Gpu { device, queue, show, show_light, spare: Mutex::default() })
     }
 
     pub fn shader(&self, name: &str, wgsl: &str) -> Shader {
@@ -118,13 +120,13 @@ impl Gpu {
 
     /// Makes one picture: `body` runs the shaders and says what to show. Many threads can do this at once.
     pub fn frame(&self, size: Size, body: impl FnOnce(&mut Frame)) -> Vec<u8> {
-        self.try_frame(size, body).expect("the graphics chip stopped")
+        self.try_frame(size, false, body).expect("the graphics chip stopped")
     }
 
-    /// The same, or `None` if the picture could not be read back.
-    pub fn try_frame(&self, size: Size, body: impl FnOnce(&mut Frame)) -> Option<Vec<u8>> {
+    /// The same, or `None` if the picture could not be read back. A `bright` one has light brighter than white, in 16-bit floats.
+    pub fn try_frame(&self, size: Size, bright: bool, body: impl FnOnce(&mut Frame)) -> Option<Vec<u8>> {
         let desk = self.spare.lock().unwrap().pop().unwrap_or_default();
-        let length = size.width as u64 * size.height as u64 * 4;
+        let length = size.width as u64 * size.height as u64 * if bright { 8 } else { 4 };
         let result = desk.result.filter(|r| r[0].size() == length).unwrap_or_else(|| {
             [BufferUsages::STORAGE | BufferUsages::COPY_SRC, BufferUsages::MAP_READ | BufferUsages::COPY_DST].map(|usage| {
                 self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: length, usage, mapped_at_creation: false })
@@ -135,7 +137,7 @@ impl Gpu {
         let shown = frame.shown.take().expect("every picture shows something");
         assert_eq!((shown.width(), shown.height()), (size.width as u32, size.height as u32));
         let bind = [(0, BindingResource::TextureView(&shown.view)), (1, result[0].as_entire_binding())];
-        frame.dispatch(&self.show, bind, shown.width(), shown.height());
+        frame.dispatch(if bright { &self.show_light } else { &self.show }, bind, shown.width(), shown.height());
         frame.encoder.copy_buffer_to_buffer(&result[0], 0, &result[1], 0, length);
         let sent = self.queue.submit([frame.encoder.finish()]);
         result[1].map_async(wgpu::MapMode::Read, .., |_| {});
@@ -200,6 +202,13 @@ impl Frame<'_> {
     pub fn upload(&mut self, width: u32, height: u32, pixels: &[u8]) -> Texture {
         let texture = self.borrow(width, height, TextureFormat::Bgra8Unorm);
         self.gpu.fill(&texture, pixels);
+        texture
+    }
+
+    /// Brings in a picture with 16-bit floats for red, green, blue and an unused one.
+    pub fn upload_light(&mut self, width: u32, height: u32, light: &[u16]) -> Texture {
+        let texture = self.texture(width, height);
+        self.gpu.fill(&texture, bytemuck::cast_slice(light));
         texture
     }
 
