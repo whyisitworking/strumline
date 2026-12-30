@@ -1,4 +1,289 @@
 //! Scenes that a figure lights.
 pub mod gpu;
+mod hall;
 pub mod layout;
+mod noise;
+mod plates;
 pub mod survey;
+
+use crate::draw::Scene;
+use crate::film::Film;
+use crate::video::{Size, picture};
+use anyhow::{Result, bail};
+use bytemuck::{Pod, Zeroable};
+use gpu::{Frame, Gpu, Shader, Texture};
+use layout::{Home, Wish, page, window};
+use plates::{Mix, Plates};
+use std::f64::consts::TAU;
+use survey::{Colours, Survey, gain};
+
+/// How far the picture is pushed in, slowly.
+const PUSH: f64 = 0.035;
+/// Longer videos are pushed in and out again, once in this many seconds.
+const BREATH: f64 = 40.0;
+/// How strong the grain is, and how many pictures of it there are, 30 in a second.
+const GRAIN: f32 = 0.0085;
+const GRAINS: u64 = 7;
+/// How fast the two layers of mist move, in units a second, and how wide they are before they start again.
+const MIST: [f64; 2] = [16.0, -9.0];
+const MIST_WIDTH: f64 = 2880.0;
+/// The figure is drawn at least this wide and then made smaller. Thin lines would lose light if they were drawn small.
+const DRAWN: f64 = 1080.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Lake,
+    Forest,
+    Hall,
+    RainWindow,
+    Desert,
+    StarChart,
+}
+
+/// A figure in a scene that it lights.
+pub struct Stage {
+    gpu: Gpu,
+    tools: Tools,
+    backdrop: Box<dyn Backdrop>,
+    plates: Plates,
+    rules: Rules,
+    home: Home,
+    wish: Wish,
+    end: f64,
+    size: Size,
+    grain: f32,
+    /// What lights the scene. Today always one.
+    figures: Vec<Actor>,
+}
+
+/// A figure, and what the pass before drawing found out about it.
+struct Actor {
+    figure: Box<dyn Scene>,
+    survey: Survey,
+    /// What its light is multiplied with, so that the scene is as bright as it should be.
+    gain: f32,
+    /// How wide its soft edges are, across and down, as a part of the page.
+    soft: [f32; 2],
+}
+
+/// What makes a scene look as it does, apart from its shader.
+#[derive(Clone, Copy)]
+struct Rules {
+    /// How bright the brighter parts of the scene are.
+    light: f32,
+    faint: [f32; 3],
+    /// How wide the soft edges of the figure are, across and down.
+    edge: [f32; 2],
+    /// Something in the scene hides the sides of the figure.
+    framed: bool,
+}
+
+/// A scene behind the figure.
+trait Backdrop: Send + Sync {
+    /// Everything that is the same in every picture.
+    fn prepare(gpu: &Gpu) -> Result<Self>
+    where
+        Self: Sized;
+
+    /// The scene with the figure in it, ready for the screen but without the push in and the grain.
+    fn draw(&self, frame: &mut Frame, tools: &Tools, view: &View, ground: &Ground, t: f64) -> Texture;
+}
+
+/// What a scene gets for one picture.
+struct Ground {
+    /// The light of the figures, in place.
+    figure: Texture,
+    /// The scene lit by them.
+    lit: Texture,
+    maps: Texture,
+}
+
+/// See `View` in common.wgsl.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct View {
+    left: f32,
+    top: f32,
+    wide: f32,
+    high: f32,
+    scale: f32,
+    push: f32,
+    mist: [f32; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Placing {
+    view: View,
+    page: [f32; 4],
+    bounds: [f32; 4],
+    soft: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Finish {
+    view: View,
+    middle: [f32; 2],
+    spread: f32,
+    moment: f32,
+}
+
+/// The shaders that all scenes use.
+struct Tools {
+    place: Shader,
+    lights: Shader,
+    shrink: Shader,
+    blur: Shader,
+    finish: Shader,
+    unpack: Shader,
+    /// Nothing at all, one pixel large.
+    dark: Texture,
+}
+
+fn scene_shader(gpu: &Gpu, name: &str, wgsl: &str) -> Shader {
+    gpu.shader(name, &[include_str!("common.wgsl"), wgsl].concat())
+}
+
+impl Tools {
+    fn new(gpu: &Gpu) -> Tools {
+        let dark = gpu.keep(1, 1, 0, wgpu::TextureFormat::Rgba16Float);
+        gpu.fill(&dark, &[0; 8]);
+        Tools {
+            place: scene_shader(gpu, "place", include_str!("place.wgsl")),
+            lights: gpu.shader("lights", include_str!("lights.wgsl")),
+            shrink: gpu.shader("shrink", include_str!("shrink.wgsl")),
+            blur: gpu.shader("blur", include_str!("blur.wgsl")),
+            finish: scene_shader(gpu, "finish", include_str!("finish.wgsl")),
+            unpack: gpu.shader("unpack", include_str!("unpack.wgsl")),
+            dark,
+        }
+    }
+
+    /// Soft light around the figure, `spread` units wide. It is worked out on a grid with cells of `cell` units, whatever the
+    /// size of the frame, and enlarged by `blurred` in common.wgsl.
+    fn blur(&self, frame: &mut Frame, view: &View, light: &Texture, spread: f32, cell: f32) -> Texture {
+        let cells = |units: f32| ((units / cell + 1e-3) as u32).max(1);
+        let (w, h) = (cells(view.wide), cells(view.high));
+        let [small, half, done] = [(); 3].map(|_| frame.texture(w, h));
+        frame.run(&self.shrink, &(), &[light], &small);
+        let spread = spread / cell;
+        let reach = ((spread * 8.0 + 1.0).round() as u32 | 1) / 2;
+        frame.run(&self.blur, &[1.0, 0.0, spread, reach as f32], &[&small], &half);
+        frame.run(&self.blur, &[0.0, 1.0, spread, reach as f32], &[&half], &done);
+        done
+    }
+}
+
+impl Stage {
+    /// Makes `figure` ready to be drawn in a scene, until `end` and at `size`.
+    pub fn new(place: Place, figure: Box<dyn Scene>, end: f64, size: Size, wish: Wish) -> Result<Stage> {
+        let (files, rules) = match place {
+            Place::Hall => (hall::FILES, hall::RULES),
+            other => bail!("The scene {other:?} is not built yet"),
+        };
+        let plane = files.plane()?;
+        let home = Home::on_plane(plane);
+        let window = window(&home, size);
+        let place = page(&home, &wish, &window, size).in_units(&window);
+        let survey = Survey::of(&*figure, end, &place, Some(plane));
+
+        let gpu = Gpu::new()?;
+        let (tools, plates, backdrop) = gpu.careful(|| {
+            let tools = Tools::new(&gpu);
+            let plates = Plates::new(&gpu, &tools, &files, &window, size)?;
+            Ok((tools, plates, Box::new(hall::Hall::prepare(&gpu)?)))
+        })?;
+        let moved = wish.size != 1.0 || wish.x.is_some() || wish.y.is_some();
+        let gain = gain(rules.light, plates.top(&survey.bright));
+        let actor = Actor { gain, soft: soft_edges(&rules, &survey, moved), figure, survey };
+        Ok(Stage { gpu, tools, backdrop, plates, rules, home, wish, end, size, grain: GRAIN, figures: vec![actor] })
+    }
+
+    /// For comparing pictures.
+    pub fn without_grain(self) -> Stage {
+        Stage { grain: 0.0, ..self }
+    }
+
+    fn push(&self, t: f64) -> f64 {
+        let far = if self.end <= BREATH / 2.0 { t / self.end } else { (1.0 - (TAU * t / BREATH).cos()) / 2.0 };
+        1.0 + PUSH * far
+    }
+}
+
+/// A figure that is cut at the edges of its page gets soft edges there.
+fn soft_edges(rules: &Rules, survey: &Survey, moved: bool) -> [f32; 2] {
+    let [mut across, mut down] = rules.edge;
+    if across < 0.1 && survey.sides > if across > 0.0 { 0.01 } else { 0.002 } && (moved || !rules.framed) {
+        across = 0.16;
+    }
+    if down < 0.1 && survey.ends > 0.002 && moved {
+        down = 0.12;
+    }
+    [across, down]
+}
+
+impl Film for Stage {
+    fn picture(&self, t: f64, size: Size) -> Vec<u8> {
+        let (w, h) = (size.width as u32, size.height as u32);
+        // The light pictures were cut for one shape of frame.
+        debug_assert!((self.size.width * size.height - self.size.height * size.width).abs() <= self.size.width.max(self.size.height) * 2);
+        let window = window(&self.home, size);
+        let page = page(&self.home, &self.wish, &window, size);
+        let view = View {
+            left: window.left as f32,
+            top: window.top as f32,
+            wide: (w as f64 / window.scale) as f32,
+            high: (h as f64 / window.scale) as f32,
+            scale: window.scale as f32,
+            push: self.push(t) as f32,
+            mist: MIST.map(|speed| (speed * t).rem_euclid(MIST_WIDTH) as f32),
+        };
+        // The figures are drawn before the graphics chip is asked for anything.
+        let drawn = page.width.ceil().max(DRAWN) as i32;
+        let drawn = Size { width: drawn, height: (drawn as f64 * 16.0 / 9.0).ceil() as i32, fps: size.fps };
+        let figures: Vec<(&Actor, Vec<u8>, Colours)> =
+            self.figures.iter().map(|actor| (actor, picture(&*actor.figure, t, drawn), actor.survey.colours(t))).collect();
+
+        self.gpu.frame(size, |frame| {
+            let in_units = page.in_units(&window);
+            let mut figure = self.tools.dark.clone();
+            let mut mix = Mix { faint: [self.rules.faint[0], self.rules.faint[1], self.rules.faint[2], 0.0], colours: Zeroable::zeroed() };
+            for (actor, pixels, colours) in &figures {
+                mix.add(colours, actor.gain);
+                let raw = frame.upload(drawn.width as u32, drawn.height as u32, pixels);
+                let placed = frame.texture(w, h);
+                let numbers = Placing {
+                    view,
+                    page: [in_units.x, in_units.y, in_units.width, drawn.width as f64 / page.width].map(|v| v as f32),
+                    // Where the frame cuts the page, the soft edge moves to the frame.
+                    bounds: [
+                        (-page.x / page.width).max(0.0),
+                        ((w as f64 - page.x) / page.width).min(1.0),
+                        (-page.y / page.height()).max(0.0),
+                        ((h as f64 - page.y) / page.height()).min(1.0),
+                    ]
+                    .map(|v| v as f32),
+                    soft: [actor.soft[0], actor.soft[0], actor.soft[1], actor.soft[1]],
+                };
+                frame.run(&self.tools.place, &numbers, &[&raw, &self.plates.maps, &figure], &placed);
+                figure = placed;
+            }
+            let lit = frame.texture(self.plates.maps.width(), self.plates.maps.height());
+            frame.run(&self.tools.lights, &mix, &[&self.plates.lights, &self.plates.faint], &lit);
+            let ground = Ground { figure, lit, maps: self.plates.maps.clone() };
+            let scene = self.backdrop.draw(frame, &self.tools, &view, &ground, t);
+
+            let done = frame.texture(w, h);
+            let numbers = Finish {
+                view,
+                // The middle of the approved picture was 960 and 540, counted from the middle of its first pixel.
+                middle: [view.left + view.wide / 2.0, view.top + view.high / 2.0],
+                spread: self.grain,
+                moment: ((t * 30.0 + 1e-6) as u64 % GRAINS) as f32,
+            };
+            frame.run(&self.tools.finish, &numbers, &[&scene], &done);
+            frame.show(&done);
+        })
+    }
+}

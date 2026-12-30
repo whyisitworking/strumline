@@ -1,8 +1,12 @@
+mod common;
+use common::{approved, folder};
 use skia_safe::{Canvas, Color, Color4f, Paint, Rect};
 use strumline::draw::Scene;
+use strumline::film::Film;
 use strumline::stage::gpu::Gpu;
-use strumline::stage::layout::Page;
+use strumline::stage::layout::{Page, Wish};
 use strumline::stage::survey::{Survey, gain};
+use strumline::stage::{Place, Stage};
 use strumline::video::Size;
 
 /// Every test here needs it. Some test machines have none.
@@ -78,16 +82,16 @@ impl Scene for Block {
 
 const HALL: [f64; 4] = [752.0, 39.775, 416.0, 739.556];
 
-fn survey(figure: &dyn Scene, end: f64, fps: u32) -> Survey {
+fn survey(figure: &dyn Scene, end: f64) -> Survey {
     let page = Page { x: HALL[0], y: HALL[1], width: HALL[2] };
-    Survey::of(figure, end, fps, &page, Some(HALL))
+    Survey::of(figure, end, &page, Some(HALL))
 }
 
 #[test]
 fn light_comes_from_where_the_figure_is() {
     // The page has 5 patches across, each 108 wide, and 8 down, each 120 high.
     let block = Block { place: Rect::from_ltrb(10.0, 10.0, 98.0, 110.0), until: 9.0 };
-    let survey = survey(&block, 1.0, 30);
+    let survey = survey(&block, 1.0);
     let share = 88.0 * 100.0 / (108.0 * 120.0);
     for (patch, colour) in survey.colours(0.5).iter().enumerate() {
         for c in colour {
@@ -101,28 +105,124 @@ fn light_comes_from_where_the_figure_is() {
 #[test]
 fn light_at_the_edges_is_noticed() {
     let whole_side = Block { place: Rect::from_ltrb(0.0, 0.0, 50.0, 960.0), until: 9.0 };
-    let survey = survey(&whole_side, 0.5, 30);
+    let survey = survey(&whole_side, 0.5);
     assert!((survey.sides - 1.0).abs() < 0.01, "{}", survey.sides);
     assert!((survey.ends - 50.0 / 540.0).abs() < 0.01, "{}", survey.ends);
 }
 
 #[test]
-fn light_fades_the_same_at_30_and_60() {
+fn light_fades_slowly() {
     let block = Block { place: Rect::from_ltrb(0.0, 0.0, 540.0, 960.0), until: 1.0 };
-    // How much of the light at 1.1 s is left at 1.2 s. A frame takes longer at 30, so the fading starts a little earlier.
-    let left = |fps| {
-        let survey = survey(&block, 2.0, fps);
-        survey.colours(1.2)[20][0] / survey.colours(1.1)[20][0]
-    };
-    let [slow, fast] = [left(30), left(60)];
-    assert!(slow > 0.1 && slow < 0.3 && (slow / fast - 1.0).abs() <= 0.02, "{slow} {fast}");
+    let survey = survey(&block, 2.0);
+    // A thirtieth of a second takes 45% of the light. The first dark moment is at 1 s.
+    for (t, left) in [(0.95, 1.0), (1.0, 0.55), (1.1, 0.55f32.powi(4)), (1.1 + 1.0 / 60.0, 0.55f32.powi(4) * 0.775)] {
+        let light = survey.colours(t)[20][0];
+        assert!((light - left).abs() < 0.001, "{light} at {t} s, not {left}");
+    }
 }
 
 #[test]
 fn a_dark_figure_gives_no_light() {
-    let survey = survey(&Block { place: Rect::default(), until: 0.0 }, 1.0, 60);
+    let survey = survey(&Block { place: Rect::default(), until: 0.0 }, 1.0);
     assert_eq!(survey.colours(0.5), [[0.0; 3]; 40]);
     assert_eq!(survey.bright, [[0.0; 3]; 40]);
     assert_eq!(gain(0.12, 0.0), 0.0);
     assert!((gain(0.12, 0.5) - 0.24).abs() < 1e-6);
+}
+
+const APPROVED: Size = Size { width: 1920, height: 1080, fps: 60 };
+/// The end of the approved song.
+const END: f64 = 179.2;
+
+fn stage(place: Place, figure: Box<dyn Scene>, end: f64) -> Stage {
+    Stage::new(place, figure, end, APPROVED, Wish::default()).unwrap().without_grain()
+}
+
+/// Red, green and blue at half the size, each the average of four pixels.
+fn half(picture: &[u8]) -> Vec<f64> {
+    let (w, h) = (APPROVED.width as usize, APPROVED.height as usize);
+    let at = |x: usize, y: usize, c: usize| picture[(y * w + x) * 4 + 2 - c] as f64;
+    let average = |x, y, c| (at(x, y, c) + at(x + 1, y, c) + at(x, y + 1, c) + at(x + 1, y + 1, c)) / 4.0;
+    (0..h / 2).flat_map(|y| (0..w / 2).flat_map(move |x| (0..3).map(move |c| average(x * 2, y * 2, c)))).collect()
+}
+
+fn read_png(file: &str) -> Vec<f64> {
+    let mut reader = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(file).unwrap())).read_info().unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut pixels).unwrap();
+    assert_eq!((info.width, info.height, info.color_type), (960, 540, png::ColorType::Rgb));
+    pixels.iter().map(|v| *v as f64).collect()
+}
+
+fn write_png(file: &std::path::Path, pixels: impl Iterator<Item = f64>) {
+    let mut encoder = png::Encoder::new(std::fs::File::create(file).unwrap(), 960, 540);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.write_header().unwrap().write_image_data(&pixels.map(|v| v.round() as u8).collect::<Vec<_>>()).unwrap();
+}
+
+/// With SHOW=1 it always saves the pictures it compares.
+/// Compares two moments with pictures of the approved look, made by the program that drew the scenes before this one.
+fn like_reference(place: Place, figure: &str, name: &str, most: f64) {
+    if gpu().is_none() {
+        return;
+    }
+    let stage = stage(place, approved(figure), END);
+    let mut worst = (0.0f64, 0.0f64);
+    for t in [45, 110] {
+        let ours = half(&stage.picture(t as f64, APPROVED));
+        let theirs = read_png(&format!("{}/tests/scenes/{name}-{t}.png", env!("CARGO_MANIFEST_DIR")));
+        let differences: Vec<f64> = ours.iter().zip(&theirs).map(|(a, b)| (a - b).abs()).collect();
+        let average = differences.iter().sum::<f64>() / differences.len() as f64;
+        let square =
+            |x: usize, y: usize| (y..y + 60).map(|y| differences[(y * 960 + x) * 3..][..180].iter().sum::<f64>()).sum::<f64>() / 10800.0;
+        let square =
+            (0..540).step_by(60).flat_map(|y| (0..960).step_by(60).map(move |x| (x, y))).map(|(x, y)| square(x, y)).fold(0.0, f64::max);
+        let brighter = (ours.iter().sum::<f64>() - theirs.iter().sum::<f64>()) / ours.len() as f64;
+        println!("{name} at {t} s: difference {average:.2}, worst square {square:.2}, brighter by {brighter:.2}");
+        worst = (worst.0.max(average), worst.1.max(square));
+        if average > most || square > 6.0 || std::env::var("SHOW").is_ok() {
+            let dir = folder(&format!("{name}-{t}"));
+            write_png(&dir.join("ours.png"), ours.into_iter());
+            write_png(&dir.join("approved.png"), theirs.into_iter());
+            write_png(&dir.join("difference-times-8.png"), differences.into_iter().map(|d| d * 8.0));
+            println!("See {}", dir.display());
+        }
+    }
+    assert!(worst.0 <= most && worst.1 <= 6.0, "{worst:?}");
+}
+
+#[test]
+fn the_hall_looks_as_approved() {
+    like_reference(Place::Hall, "unfurl", "hall", 1.5);
+}
+
+#[test]
+fn order_does_not_matter() {
+    if gpu().is_none() {
+        return;
+    }
+    let end = 4.0;
+    let new = || Stage::new(Place::Hall, approved("ring"), end, APPROVED, Wish::default()).unwrap();
+    let draw = |stage: &Stage, i: usize| stage.picture(i as f64 / 60.0, APPROVED);
+    let stage = new();
+    let forwards: Vec<_> = (100..110).map(|i| draw(&stage, i)).collect();
+    assert!(forwards[0] != forwards[9], "nothing moves");
+    for i in (100..110).rev() {
+        assert!(draw(&stage, i) == forwards[i - 100], "picture {i}, drawn backwards");
+    }
+    for i in [100, 104, 109] {
+        assert!(draw(&new(), i) == forwards[i - 100], "picture {i}, drawn alone");
+    }
+}
+
+#[test]
+fn a_dark_figure_leaves_faint_light() {
+    if gpu().is_none() {
+        return;
+    }
+    let dark = Box::new(Block { place: Rect::default(), until: 0.0 });
+    let picture = stage(Place::Hall, dark, 2.0).picture(1.0, APPROVED);
+    let brightest = picture.chunks_exact(4).flat_map(|p| &p[..3]).max().unwrap();
+    println!("brightest {brightest}");
+    assert!((1..=80).contains(brightest), "{brightest}");
 }

@@ -2,7 +2,7 @@
 //! the light the figure gives, which fades slowly, how bright the scene has to be, and whether light touches the edges.
 use super::layout::Page;
 use crate::draw::Scene;
-use crate::video::{DRAFT, Size, picture, workers};
+use crate::video::{DRAFT, picture, workers};
 
 /// The light patches of a figure.
 pub const ACROSS: usize = 5;
@@ -11,13 +11,14 @@ pub const PATCHES: usize = ACROSS * DOWN;
 /// Red, green and blue for each patch, row by row.
 pub type Colours = [[f32; 3]; PATCHES];
 
-/// How much light stays from one thirtieth of a second to the next.
-const STAYS: f64 = 0.55;
+/// Moments looked at in a second. More would take too long, and light that fades slowly looks the same.
+const RATE: f64 = 30.0;
+/// How much light stays from one of these moments to the next.
+const STAYS: f32 = 0.55;
 /// The brightness is measured on pictures this many times smaller.
 const SMALLER: usize = 5;
 
 pub struct Survey {
-    fps: u32,
     colours: Vec<Colours>,
     /// How bright each patch is in the brighter moments: a fifth of the time it is brighter.
     pub bright: Colours,
@@ -37,14 +38,14 @@ struct Moment {
 
 impl Survey {
     /// `page` and `plane`, the plane that lit the pictures of the scene, are both in units. Scenes that are drawn have no plane.
-    pub fn of(figure: &dyn Scene, end: f64, fps: u32, page: &Page, plane: Option<[f64; 4]>) -> Survey {
-        let frames = ((end * fps as f64).ceil() as usize).max(1);
+    pub fn of(figure: &dyn Scene, end: f64, page: &Page, plane: Option<[f64; 4]>) -> Survey {
+        let frames = ((end * RATE).ceil() as usize).max(1);
         let (width, height) = (DRAFT.width as usize, DRAFT.height as usize);
         let large = plane.map(|p| Patches::new(width, height, page, p));
         let small = plane.map(|p| Patches::new(width / SMALLER, height / SMALLER, page, p));
         let linear: [f32; 256] = std::array::from_fn(|v| (v as f32 / 255.0).powf(2.2));
         let look = |i: usize| {
-            let pixels = picture(figure, i as f64 / fps as f64, Size { fps, ..DRAFT });
+            let pixels = picture(figure, i as f64 / RATE, DRAFT);
             let less = shrink(&pixels, width, height);
             let (w, h) = (width / SMALLER, height / SMALLER);
             let light = |x: usize, y: usize| less[(y * w + x) * 4..][..3].iter().map(|v| linear[*v as usize]).fold(0.0, f32::max);
@@ -65,16 +66,14 @@ impl Survey {
         });
         let moments: Vec<&Moment> = (0..frames).map(|i| &lanes[i % threads][i / threads]).collect();
 
-        let stays = STAYS.powf(30.0 / fps as f64) as f32;
         let mut now = moments[0].colours;
         let colours = moments.iter().map(|moment| {
             for (old, new) in now.as_flattened_mut().iter_mut().zip(moment.colours.as_flattened()) {
-                *old = stays * *old + (1.0 - stays) * new;
+                *old = STAYS * *old + (1.0 - STAYS) * new;
             }
             now
         });
         Survey {
-            fps,
             colours: colours.collect(),
             bright: std::array::from_fn(|p| std::array::from_fn(|c| percentile(moments.iter().map(|m| m.small[p][c]).collect(), 0.8))),
             sides: moments.iter().map(|m| m.sides).fold(0.0, f32::max),
@@ -84,7 +83,11 @@ impl Survey {
 
     /// The light of the figure at a moment, faded.
     pub fn colours(&self, t: f64) -> Colours {
-        self.colours[((t * self.fps as f64).round() as usize).min(self.colours.len() - 1)]
+        let last = self.colours.len() - 1;
+        let at = (t * RATE).clamp(0.0, last as f64);
+        let (before, after) = (&self.colours[at as usize], &self.colours[(at as usize + 1).min(last)]);
+        let k = at.fract() as f32;
+        std::array::from_fn(|p| std::array::from_fn(|c| before[p][c] + (after[p][c] - before[p][c]) * k))
     }
 }
 

@@ -123,8 +123,8 @@ impl Gpu {
         body(&mut frame);
         let shown = frame.shown.take().expect("every picture shows something");
         assert_eq!((shown.width(), shown.height()), (size.width as u32, size.height as u32));
-        let bind = [BindingResource::TextureView(&shown.view), result[0].as_entire_binding()];
-        frame.dispatch(&self.show, bind, shown.width(), shown.height(), 1);
+        let bind = [(0, BindingResource::TextureView(&shown.view)), (1, result[0].as_entire_binding())];
+        frame.dispatch(&self.show, bind, shown.width(), shown.height());
         frame.encoder.copy_buffer_to_buffer(&result[0], 0, &result[1], 0, length);
         let sent = self.queue.submit([frame.encoder.finish()]);
         result[1].map_async(wgpu::MapMode::Read, .., |done| done.expect("the graphics chip stopped"));
@@ -166,6 +166,17 @@ impl Texture {
     pub fn height(&self) -> u32 {
         self.texture.height()
     }
+
+    /// One layer as a plain picture.
+    pub fn layer(&self, number: u32) -> Texture {
+        let one = wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2),
+            base_array_layer: number,
+            array_layer_count: Some(1),
+            ..Default::default()
+        };
+        Texture { texture: self.texture.clone(), view: self.texture.create_view(&one) }
+    }
 }
 
 impl Frame<'_> {
@@ -191,26 +202,24 @@ impl Frame<'_> {
         texture
     }
 
-    /// Runs a shader over the whole of `output`.
+    /// Runs a shader over the whole of `output`. A shader without numbers gets `()`, and has no binding 0.
     pub fn run(&mut self, shader: &Shader, numbers: &impl NoUninit, inputs: &[&Texture], output: &Texture) {
-        let numbers = self.gpu.device.create_buffer_init(&BufferInitDescriptor {
-            label: None,
-            contents: bytemuck::bytes_of(numbers),
-            usage: BufferUsages::UNIFORM,
-        });
+        let contents = bytemuck::bytes_of(numbers);
+        let buffer = (!contents.is_empty())
+            .then(|| self.gpu.device.create_buffer_init(&BufferInitDescriptor { label: None, contents, usage: BufferUsages::UNIFORM }));
+        let numbers = buffer.iter().map(|b| (0, b.as_entire_binding()));
         let textures = inputs.iter().copied().chain([output]).map(|t| BindingResource::TextureView(&t.view));
-        let bind = [numbers.as_entire_binding()].into_iter().chain(textures);
-        self.dispatch(shader, bind, output.width(), output.height(), output.texture.depth_or_array_layers());
+        self.dispatch(shader, numbers.chain((1..).zip(textures)), output.width(), output.height());
     }
 
-    fn dispatch<'b>(&mut self, shader: &Shader, bind: impl IntoIterator<Item = BindingResource<'b>>, width: u32, height: u32, layers: u32) {
-        let entries: Vec<_> = (0..).zip(bind).map(|(binding, resource)| BindGroupEntry { binding, resource }).collect();
+    fn dispatch<'b>(&mut self, shader: &Shader, bind: impl IntoIterator<Item = (u32, BindingResource<'b>)>, width: u32, height: u32) {
+        let entries: Vec<_> = bind.into_iter().map(|(binding, resource)| BindGroupEntry { binding, resource }).collect();
         let layout = shader.0.get_bind_group_layout(0);
         let group = self.gpu.device.create_bind_group(&BindGroupDescriptor { label: None, layout: &layout, entries: &entries });
         let mut pass = self.encoder.begin_compute_pass(&Default::default());
         pass.set_pipeline(&shader.0);
         pass.set_bind_group(0, &group, &[]);
-        pass.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), layers);
+        pass.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1);
     }
 
     /// Makes this the finished picture. It must have the size of the picture.
