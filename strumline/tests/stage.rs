@@ -328,8 +328,9 @@ fn a_size_that_is_too_large_is_explained() {
         return;
     }
     let figure = || Box::new(Block { place: Rect::from_ltrb(100.0, 100.0, 400.0, 400.0), until: 9.0 });
-    let error = Stage::new(Place::Hall, figure(), 1.0, size(40_000, 400), Wish::default()).err().expect("no chip can do this").to_string();
-    assert_eq!(error, "The graphics chip of this Mac cannot make pictures of 40000 x 400. Choose a smaller size.");
+    let error = Stage::new(Place::Hall, figure(), 1.0, size(40_000, 400), Wish::default()).err().expect("no chip can do this");
+    assert_eq!(error.to_string(), "The graphics chip of this Mac cannot make pictures of 40000 x 400. Choose a smaller size.");
+    assert_eq!(error.chain().count(), 2, "and the graphics chip says why: {error:?}");
     // A figure much larger than the frame is not drawn larger than anyone can see.
     let square = size(3840, 3840);
     let stage = Stage::new(Place::Hall, figure(), 1.0, square, Wish { size: 4.0, x: None, y: None }).unwrap();

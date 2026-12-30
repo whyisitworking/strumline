@@ -1,9 +1,9 @@
 //! The folder of kept pieces, and joining them into one video.
-use crate::audio::{file_url, start};
+use crate::audio::{Leftover, file_url, start};
 use crate::video::SOUND_RATE;
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
-use std::fs::File;
+use std::fs::{File, TryLockError};
 use std::io::{self, BufWriter, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -20,15 +20,6 @@ impl Drop for Parts {
     fn drop(&mut self) {
         // Said outright: a program being started elsewhere can hold the file open a moment longer.
         let _ = self.lock_file.unlock();
-    }
-}
-
-/// A file that must not stay behind, whatever happens.
-struct Leftover(PathBuf);
-
-impl Drop for Leftover {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
     }
 }
 
@@ -54,8 +45,9 @@ impl Parts {
         let said = || format!("Could not use {}", folder.display());
         std::fs::create_dir_all(folder).with_context(said)?;
         let lock = File::options().write(true).create(true).truncate(false).open(folder.join("lock")).with_context(said)?;
-        if lock.try_lock().is_err() {
-            bail!("{} is being used by another strumline", folder.display());
+        match lock.try_lock() {
+            Err(TryLockError::WouldBlock) => bail!("{} is being used by another strumline", folder.display()),
+            locked => locked.map_err(io::Error::from).with_context(said)?,
         }
         let parts = Parts { folder: folder.to_owned(), lock_file: lock };
         // With the lock held, a piece still being made was left by a stopped run.

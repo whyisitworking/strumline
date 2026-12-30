@@ -1,6 +1,6 @@
 //! The graphics chip: runs shaders on pictures and reads the result back.
 use crate::video::Size;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use bytemuck::NoUninit;
 use std::sync::Mutex;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
@@ -61,21 +61,17 @@ impl Gpu {
         compile(&self.device, name, wgsl)
     }
 
-    /// Does work that the graphics chip may refuse, because of its size or for want of memory, and gives `None` if it does.
+    /// Does work that the graphics chip may refuse, because of its size or for want of memory, and says why if it does.
     /// Without this, refused work would end the program.
-    pub fn careful<R>(&self, work: impl FnOnce() -> R) -> Option<R> {
+    pub fn careful<R>(&self, work: impl FnOnce() -> R) -> Result<R> {
         let memory = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let limits = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let done = work();
         let errors = [pollster::block_on(limits.pop()), pollster::block_on(memory.pop())];
         match errors.into_iter().flatten().next() {
             // A mistake in a shader would end here too.
-            Some(why) if cfg!(debug_assertions) => {
-                eprintln!("{why}");
-                None
-            }
-            Some(_) => None,
-            None => Some(done),
+            Some(why) => bail!("{why}"),
+            None => Ok(done),
         }
     }
 
@@ -123,8 +119,8 @@ impl Gpu {
         self.try_frame(size, false, body).expect("the graphics chip stopped")
     }
 
-    /// The same, or `None` if the picture could not be read back. A `bright` one has light brighter than white, in 16-bit floats.
-    pub fn try_frame(&self, size: Size, bright: bool, body: impl FnOnce(&mut Frame)) -> Option<Vec<u8>> {
+    /// The same, or why the picture could not be read back. A `bright` one has light brighter than white, in 16-bit floats.
+    pub fn try_frame(&self, size: Size, bright: bool, body: impl FnOnce(&mut Frame)) -> Result<Vec<u8>> {
         let desk = self.spare.lock().unwrap().pop().unwrap_or_default();
         let length = size.width as u64 * size.height as u64 * if bright { 8 } else { 4 };
         let result = desk.result.filter(|r| r[0].size() == length).unwrap_or_else(|| {
@@ -142,11 +138,11 @@ impl Gpu {
         let sent = self.queue.submit([frame.encoder.finish()]);
         result[1].map_async(wgpu::MapMode::Read, .., |_| {});
         self.wait(sent);
-        let pixels = result[1].get_mapped_range(..).ok()?.to_vec();
+        let pixels = result[1].get_mapped_range(..)?.to_vec();
         result[1].unmap();
         // Textures that this picture had no use for, such as those of another size, are let go.
         self.spare.lock().unwrap().push(Desk { textures: frame.used, result: Some(result) });
-        Some(pixels)
+        Ok(pixels)
     }
 
     fn start(&self, spare: Vec<Texture>) -> Frame<'_> {

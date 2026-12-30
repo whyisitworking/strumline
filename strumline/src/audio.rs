@@ -2,7 +2,7 @@
 use anyhow::{Context, Result, bail};
 use std::ffi::OsString;
 use std::io::{ErrorKind, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// The stretch of a song to use, in seconds.
@@ -36,6 +36,15 @@ pub fn parse_time(text: &str) -> Result<f64> {
             }
             Ok(m * 60.0 + s)
         }
+    }
+}
+
+/// A file that must not stay behind, whatever happens.
+pub(crate) struct Leftover(pub PathBuf);
+
+impl Drop for Leftover {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
     }
 }
 

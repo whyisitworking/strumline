@@ -1,5 +1,5 @@
 //! Everything a drawing needs to know about a song, kept in a file beside it.
-use crate::audio::{Part, decode};
+use crate::audio::{Leftover, Part, decode};
 use crate::beat::find_beat;
 use crate::curves::{energy, height};
 use crate::loudness::PITCHES;
@@ -7,6 +7,7 @@ use crate::spectrum::RATE;
 use crate::strums::{Strum, find_strums};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 
 /// Seconds heard before a cut, so that a note already ringing is not taken for a strum.
@@ -70,6 +71,19 @@ pub fn beside(song: &Path, part: &Part, strums_from: Option<&Path>, ending: &str
 /// Reads the saved timings, or listens to the song and saves them.
 /// The flag says whether saved timings were used.
 pub fn listen(song: &Path, part: &Part, strums_from: Option<&Path>, again: bool) -> Result<(Timing, bool)> {
+    // One at a time for each song, so that a second one finds the timings saved. Some disks have no locks, and do without.
+    let lock = File::open(song).with_context(|| format!("There is no file at {}", song.display()))?;
+    if let Err(TryLockError::WouldBlock) = lock.try_lock() {
+        println!("Waiting for another strumline that is listening to {}", song.display());
+        let _ = lock.lock();
+    }
+    let heard = listen_alone(song, part, strums_from, again);
+    // Said outright: a program being started elsewhere can hold the file open a moment longer.
+    let _ = lock.unlock();
+    heard
+}
+
+fn listen_alone(song: &Path, part: &Part, strums_from: Option<&Path>, again: bool) -> Result<(Timing, bool)> {
     let print = fingerprint(song)?;
     let track = match strums_from {
         Some(p) => Some(Track { print: fingerprint(p)?, path: p.canonicalize()? }),
@@ -134,11 +148,29 @@ pub fn listen(song: &Path, part: &Part, strums_from: Option<&Path>, again: bool)
         punch: vec![],
         pitches: vec![],
     };
-    let temporary = file.with_extension("json.part");
-    std::fs::write(&temporary, serde_json::to_string(&timing)?)?;
-    if file.exists() {
-        std::fs::rename(&file, file.with_extension("json.bak"))?; // it may hold edits made by hand
-    }
-    std::fs::rename(&temporary, &file)?;
+    save(&file, &serde_json::to_string(&timing)?).with_context(|| format!("Could not write {}", file.display()))?;
     Ok((timing, false))
+}
+
+/// Replaces the saved timings. The old ones may hold edits made by hand, so they are kept, and so are those kept before.
+fn save(file: &Path, text: &str) -> Result<()> {
+    if file.exists() {
+        let old = std::fs::read(file)?;
+        if old == text.as_bytes() {
+            return Ok(());
+        }
+        let numbers = std::iter::once(String::new()).chain((2..).map(|n: u32| n.to_string()));
+        for backup in numbers.map(|n| file.with_extension(format!("json.bak{n}"))) {
+            if !backup.exists() {
+                std::fs::copy(file, &backup)?;
+                break;
+            }
+            if std::fs::read(&backup).is_ok_and(|kept| kept == old) {
+                break;
+            }
+        }
+    }
+    let temporary = Leftover(file.with_extension(format!("json.{}.part", std::process::id())));
+    std::fs::write(&temporary.0, text)?;
+    Ok(std::fs::rename(&temporary.0, file)?)
 }

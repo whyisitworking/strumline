@@ -381,7 +381,7 @@ impl Film for Stage {
 }
 
 impl Stage {
-    fn draw(&self, roles: &[Role], t: f64, size: Size, bright: bool) -> Option<Vec<u8>> {
+    fn draw(&self, roles: &[Role], t: f64, size: Size, bright: bool) -> Result<Vec<u8>> {
         let (w, h) = (size.width as u32, size.height as u32);
         // The light pictures were cut for one shape of frame.
         debug_assert!((self.size.width * size.height - self.size.height * size.width).abs() <= self.size.width.max(self.size.height) * 2);

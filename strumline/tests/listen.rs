@@ -40,6 +40,45 @@ fn saved_timings_are_reused_only_for_the_same_request() {
 }
 
 #[test]
+fn one_song_is_heard_by_one_at_a_time() {
+    let dir = folder("together");
+    let file = song(&dir, "song.m4a", 0.3, 30.0);
+    let start = std::sync::Barrier::new(2);
+    let hear = || {
+        start.wait();
+        listen(&file, &Part::default(), None, false).unwrap()
+    };
+    let (first, second) = std::thread::scope(|scope| {
+        let other = scope.spawn(hear);
+        (hear(), other.join().unwrap())
+    });
+    assert!(first.1 != second.1, "one listens, and the other uses what it saved");
+    assert_eq!(first.0.strums, second.0.strums);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "the song and its timings");
+}
+
+#[test]
+fn edits_made_by_hand_are_never_lost() {
+    let dir = folder("backups");
+    let file = song(&dir, "song.m4a", 0.3, 12.0);
+    let json = dir.join("song.timing.json");
+    let read = |ending: &str| std::fs::read_to_string(dir.join(format!("song.timing.json{ending}"))).unwrap();
+    let again = || assert!(!listen(&file, &Part::default(), None, true).unwrap().1);
+    let files = || std::fs::read_dir(&dir).unwrap().count();
+    again();
+    let heard = read("");
+    again();
+    assert_eq!(files(), 2, "nothing changed, so nothing is kept");
+    for (edit, count) in [("first", 3), ("second", 4), ("first", 4), ("second", 4)] {
+        std::fs::write(&json, edit).unwrap();
+        again();
+        assert_eq!((read(""), read(".bak")), (heard.clone(), "first".into()));
+        assert_eq!(files(), count, "after the {edit} edit");
+    }
+    assert_eq!(read(".bak2"), "second");
+}
+
+#[test]
 fn a_song_of_any_length_works() {
     let long = song(&folder("long"), "long.m4a", 0.5, 400.0);
     let timing = listen(&long, &Part::default(), None, false).unwrap().0;
