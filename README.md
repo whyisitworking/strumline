@@ -21,22 +21,21 @@ strumline listens to a song, finds the strums, and draws a figure that moves and
 curl -fsSL https://raw.githubusercontent.com/whyisitworking/strumline/main/install.sh | bash
 ```
 
-You need [Homebrew](https://brew.sh). The installer uses it to add Rust, ffmpeg and uv if they are missing.
+You need [Homebrew](https://brew.sh). The installer uses it to add Rust and ffmpeg if they are missing.
 
-| You get | What it does | Runs on |
-|---|---|---|
-| `strumline` | Draws the figure on black: 1080 × 1920, 60 fps, for Shorts and Reels | Any Mac |
-| `compose` | Puts the figure in a scene that it lights: 1920 × 1080, for YouTube | Apple silicon |
-| `glow-scenes` | A [Claude Code](https://claude.com/claude-code) skill that runs both for you | Apple silicon |
+| You get | What it does |
+|---|---|
+| `strumline` | Draws the figure on black (1080 × 1920, for Shorts and Reels) or in a scene that it lights (1920 × 1080, for YouTube), at 60 fps |
+| `glow-scenes` | A [Claude Code](https://claude.com/claude-code) skill that runs strumline for you |
 
-To update all three, run `strumline update`.
+To update both, run `strumline update`.
 
 ## Quick start
 
 ```bash
 strumline song.mp3 visual=ring --preview   # play it live in a window
 strumline song.mp3 visual=ring             # save song-ring.mp4
-compose song-ring.mp4 --scene lake         # save song-ring-lake.mp4
+strumline song.mp3 visual=ring scene=lake  # save song-ring-lake.mp4
 ```
 
 Or ask Claude Code:
@@ -72,15 +71,20 @@ In a scene, the figure lights everything around it in these colours. The sky kee
 
 ## Scenes
 
-Choose one with `--scene`. Any figure works in any scene.
+Choose one with `scene=`. Any figure works in any scene.
 
 | `lake` | `forest` | `hall` |
 |:---:|:---:|:---:|
-| <img src="skills/glow-scenes/scenes/lake/sample.jpg" width="270" alt="A mountain lake under stars that mirrors the figure"> | <img src="skills/glow-scenes/scenes/forest/sample.jpg" width="270" alt="A misty forest clearing at night"> | <img src="skills/glow-scenes/scenes/hall/sample.jpg" width="270" alt="A concrete hall with the figure in a far window"> |
+| <img src="docs/images/lake.jpg" width="270" alt="A mountain lake under stars that mirrors the figure"> | <img src="docs/images/forest.jpg" width="270" alt="A misty forest clearing at night"> | <img src="docs/images/hall.jpg" width="270" alt="A concrete hall with the figure in a far window"> |
 | **`rain-window`** | **`desert`** | **`star-chart`** |
-| <img src="skills/glow-scenes/scenes/rain-window/sample.jpg" width="270" alt="Raindrops on a window over a city"> | <img src="skills/glow-scenes/scenes/desert/sample.jpg" width="270" alt="Dunes under the Milky Way"> | <img src="skills/glow-scenes/scenes/star-chart/sample.jpg" width="270" alt="Gold ink on a dark star chart"> |
+| <img src="docs/images/rain-window.jpg" width="270" alt="Raindrops on a window over a city"> | <img src="docs/images/desert.jpg" width="270" alt="Dunes under the Milky Way"> | <img src="docs/images/star-chart.jpg" width="270" alt="Gold ink on a dark star chart"> |
 
-You can also [build your own scene](skills/glow-scenes/references/new-scene.md). Updates keep it.
+| Setting | What it does |
+|---|---|
+| `size=1.2` | Make the figure larger or smaller. 1 is the normal size of the scene |
+| `x=0.4 y=0.5` | Move the middle of the figure: 0 is the left or top edge, 1 the right or bottom |
+
+You cannot add your own scenes for now.
 
 ## Several songs in one video
 
@@ -121,19 +125,17 @@ Add `--check` to see the times, figures and colours without drawing. Finished pi
 
 `visual=` and `colour=` are settings: they describe the video, and stand after the song. Options start with `--`.
 
-| Option | Command | What it does |
-|---|---|---|
-| `--from 0:20 --to 0:50` | both | Use only this part |
-| `--draft` | `strumline` | Half size and 30 fps, for a quick look |
-| `--colour 120` | `strumline` | Turn the figure's own colours round the colour wheel, in degrees |
-| `--strums-from guitar.wav` | `strumline` | Find the strums in a separate track of the same song |
-| `--still 0:50,1:10` | `compose` | Save pictures at these times instead of a video |
-| `--size 1.2` | `compose` | Make the figure larger or smaller |
-| `--fps 60` | `compose` | Smoother video; takes about twice as long |
+| Option | What it does |
+|---|---|
+| `--from 0:20 --to 0:50` | Use only this part |
+| `--draft` | Half size and 30 fps, for a quick look |
+| `--colour 120` | Turn the figure's own colours round the colour wheel, in degrees |
+| `--strums-from guitar.wav` | Find the strums in a separate track of the same song |
+| `--still 0:50,1:10` | Save pictures at these times instead of a video |
 
-In `strumline`, `--from`, `--to`, `--colour` and `--strums-from` cannot be used together with settings. Use `part=` and `strums=` instead: `strumline song.mp3 visual=ring part=0:20-0:50`.
+`--from`, `--to`, `--colour` and `--strums-from` cannot be used together with settings. Use `part=` and `strums=` instead: `strumline song.mp3 visual=ring part=0:20-0:50`.
 
-`strumline --help` and `compose --help` list the rest. In the preview, space pauses, the left and right arrows jump, and Escape closes.
+`fps=30`, before the song, makes a video with 30 frames a second. `strumline --help` lists the rest. In the preview, space pauses, the left and right arrows jump, and Escape closes.
 
 `strumline listen song.mp3` saves a copy of the song with a click on every strum, so you can hear what it found.
 
@@ -141,21 +143,19 @@ In `strumline`, `--from`, `--to`, `--colour` and `--strums-from` cannot be used 
 
 1. **Listen.** strumline finds the beat, the strums and how hard the sound hits, and saves the timings next to the song.
 2. **Draw.** Each figure is a curve worked out from those timings and drawn with [Skia](https://skia.org).
-3. **Light.** The 3D scenes were photographed 40 times in Blender, each time lit by a different patch of the figure. For every frame, `compose` adds those pictures in the figure's current colours on the graphics chip, so the light on the water or the trees really comes from the music.
+3. **Light.** The 3D scenes were photographed 40 times in Blender, each time lit by a different patch of the figure. For every frame, strumline adds those pictures in the figure's current colours on the graphics chip, so the light on the water or the trees really comes from the music.
 
-`compose` also measures flicker, and tells you if too much of the picture flashes fast.
+In a scene, strumline also measures flicker, and tells you if too much of the picture flashes fast.
 
 ## Uninstall
 
 ```bash
-rm -rf ~/.local/bin/strumline ~/.local/bin/compose ~/.claude/skills/glow-scenes ~/.cache/strumline ~/.cache/strumline-replaced
+rm -rf ~/.local/bin/strumline ~/.claude/skills/glow-scenes ~/.cache/strumline ~/.cache/strumline-replaced
 ```
-
-This also removes scenes you added.
 
 ## Contributing
 
-Bug reports and new scenes are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains the code and how to test it.
+Bug reports are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains the code and how to test it.
 
 ## License
 

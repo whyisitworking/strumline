@@ -1,25 +1,22 @@
 ---
 name: glow-scenes
-description: Use to make a music video from a song with strumline and compose - glowing lines that follow the strums, alone on black or in a scene they light, such as a lake, forest, hall, rainy window, desert or star chart. Also when a glowing figure on black needs a background, when the `strumline` or `compose` command is mentioned, or when a new background scene is wanted.
+description: Use to make a music video from a song with strumline - glowing lines that follow the strums, alone on black or in a scene they light, such as a lake, forest, hall, rainy window, desert or star chart. Also when the `strumline` command is mentioned.
 ---
 
 # Glow scenes
 
-Two commands turn a song into a music video:
+`strumline` listens to a song and draws a glowing figure that follows the strums, with the sound of the song. On black the video is 1080 x 1920, for Shorts and Reels. In a scene, which the figure itself lights, it is 1920 x 1080.
 
-1. `strumline` listens to the song and draws a glowing figure on black that follows the strums, 1080 x 1920. That is already a finished video for Shorts and Reels.
-2. `compose` puts the figure into a scene that the figure itself lights, 1920 x 1080, with the sound of the clip.
-
-Both run on this Mac and work from any folder. If one is missing, see "Install or update". Blender is only used to build a new 3D scene.
+It runs on this Mac and works from any folder. If it is missing, see "Install or update".
 
 ## Make a video
 
 ```bash
-strumline "Song.mp3" --visual ring          # saves Song-ring.mp4 next to the song
-compose "Song-ring.mp4" --scene lake        # saves Song-ring-lake.mp4 next to the clip
+strumline "Song.mp3" visual=ring              # saves Song-ring.mp4 next to the song
+strumline "Song.mp3" visual=ring scene=lake   # saves Song-ring-lake.mp4
 ```
 
-Visuals: `unfurl`, `curl`, `one-line`, `fern`, `circles`, `ring`. `--draft` makes a quick half-size video, `--from 0:40 --to 1:20` only a part, `--preview` plays it live in a window for the user. `strumline --help` lists the rest.
+Visuals: `unfurl`, `curl`, `one-line`, `fern`, `circles`, `ring`. Colours: `colour=` with `ember`, `coral`, `dusk`, `rose`, `violet`, `moonlight`, `frost`, `lagoon`, `moss`, `honey`, or codes such as `"#ff5a3c+#ffc9a8"`; without it the figure keeps its own.
 
 | Scene | What it is | Figure in the sample |
 |---|---|---|
@@ -30,28 +27,30 @@ Visuals: `unfurl`, `curl`, `one-line`, `fern`, `circles`, `ring`. `--draft` make
 | desert | Dunes under the Milky Way | curl |
 | star-chart | Gold ink on dark blue paper, turning slowly | circles |
 
-Each has a picture in `scenes/<name>/sample.jpg`. **They are finished: use them as they are, and change one only when the user asks for that.** Any figure can go in any scene. `compose --scenes` lists them, with any added later.
+Any figure can go in any scene. New scenes cannot be added for now: if the user wants one, say so.
 
-| Option | Meaning |
+Settings are written `name=value`, options start with `--`:
+
+| Write | Meaning |
 |---|---|
-| `--still 0:50,1:10` | Save pictures instead of a video. Takes seconds; use it first for any new pairing |
-| `--from 0:40 --to 1:20` | Only this part. It looks the same as that part of the whole video. The times go into the file name |
-| `--size 1.2` | Figure a fifth larger. `--x` and `--y` (0 to 1) move its middle |
-| `--fps 60` | Smoother, larger file, about twice the time. Default 30 |
-| `--out FILE`, `--force` | Where to save (a file or a folder); replace an existing file. Stills add their time to the name: `x.png` becomes `x-0m50.png` |
+| `--still 0:50,1:10` | Save pictures instead of a video. Use it first for any new pairing |
+| `--draft` | Half size and 30 frames a second, for a quick look |
+| `--preview` | Play it live in a window for the user |
+| `part=0:40-1:20` | Only this part. `part=0:40-end` goes to the end |
+| `size=1.2` | Figure a fifth larger, in a scene. `x=` and `y=` (0 to 1) move its middle |
+| `fps=30`, `width=1920 height=1080`, `out=FILE` | Before the song. Normally 60 frames a second |
+
+`strumline --help` lists the rest. If something is written wrongly, the message says how to write it.
 
 ## Steps for a whole song
 
 1. Agree on the visual and the scene. If the user has no wish, use a pairing from the table.
-2. Make the figure with `strumline`, in the background: it draws the whole song at 60 frames a second.
-3. For a pairing the user has not seen, make stills with `compose --still` at a quiet and a loud moment and look at them.
-4. Start the video in the background; a 3-minute song takes about 3 minutes and 500 MB on a fast Mac.
-5. Read the last lines. Flicker must be at most 2%. If it is more, tell the user and give the time it names.
-6. Give the user the video to judge. Do not upload or commit songs and videos unless the user asks. Posting a song needs the rights to it.
+2. For a pairing the user has not seen, make stills with `--still` at a quiet and a loud moment and look at them.
+3. Start the video in the background; in a scene, a 3-minute song takes 3 to 4 minutes and 500 MB on a fast Mac.
+4. In a scene, read the last lines. Flicker must be at most 2%. If it is more, tell the user and give the time it names.
+5. Give the user the video to judge. Do not upload or commit songs and videos unless the user asks. Posting a song needs the rights to it.
 
 ## Several songs in one video
-
-`strumline` does this alone, without `compose`:
 
 ```bash
 strumline scene=lake "Song A.wav" visual=ring colour=ember "Song B.wav" "Song C.wav" --check
@@ -68,14 +67,9 @@ If the command and the `.playlist` file disagree, `strumline` stops. `--force` t
 ## Good to know
 
 - Tall figures that are cut at the sides (fern, unfurl, one-line) get soft edges automatically, except in the hall, where the window frame hides the cut.
-- In 3D scenes the light comes from where the figure normally stands. Small moves look right; with a large `--x` or `--y` the light no longer fits. Check a still.
+- In 3D scenes the light comes from where the figure normally stands. Small moves look right; with a large change of `x` or `y` the light no longer fits. Check a still.
 - In the forest, two thin trunks stand in front of the figure on purpose. Near things hide it in the other 3D scenes as well.
-- Wide clips work too, and sit in the middle.
-
-## New scene
-
-Read `references/new-scene.md`. A scene is one folder in `scenes/`; the tool finds it by itself.
 
 ## Install or update
 
-`strumline update` updates both commands and this skill. Scenes the user added stay. If `strumline` is missing, ask the user before running the installer from https://github.com/whyisitworking/strumline. `compose` needs a Mac with Apple silicon.
+`strumline update` updates the command and this skill. If `strumline` is missing, ask the user before running the installer from https://github.com/whyisitworking/strumline. Scenes need a graphics chip, which every Mac but some virtual ones has. There was a second command, `compose`, for scenes; it is gone, and the update moved scenes the user had added to `~/.cache/strumline-replaced/`.

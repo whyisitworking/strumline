@@ -46,4 +46,10 @@ jobs:
           ffmpeg -v error -f lavfi -i "aevalsrc='0.6*sin(2*PI*220*t)*exp(-12*mod(t,0.25))':s=44100:d=8" song.wav
           strumline song.wav --visual ring --draft
           test -s song-ring-draft.mp4
-          compose --scenes
+          # A virtual Mac may have no graphics chip. Then a scene has to stop with a clear message.
+          if strumline song.wav visual=ring scene=lake --draft 2> message.txt; then
+            test -s song-ring-lake-draft.mp4
+          else
+            cat message.txt
+            grep -q "no graphics chip" message.txt
+          fi

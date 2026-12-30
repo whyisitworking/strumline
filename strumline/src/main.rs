@@ -416,7 +416,7 @@ enum Command {
         #[command(flatten)]
         hearing: Hearing,
     },
-    /// Install the newest strumline, compose and glow-scenes skill
+    /// Install the newest strumline and glow-scenes skill
     Update,
 }
 

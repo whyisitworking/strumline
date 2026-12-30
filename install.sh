@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installs or updates strumline, compose and the glow-scenes agent skill on a Mac.
+# Installs or updates strumline and the glow-scenes agent skill on a Mac.
 #   curl -fsSL https://raw.githubusercontent.com/whyisitworking/strumline/main/install.sh | bash
 # From a copy of the repository, ./install.sh installs that copy.
 set -euo pipefail
@@ -22,14 +22,9 @@ When that has finished, run this installer again."
   users_path="$PATH"
   export PATH="$PATH:$BIN:${CARGO_HOME:-$HOME/.cargo}/bin:/opt/homebrew/bin:/usr/local/bin"
 
-  # The scenes run on MLX, which needs Apple silicon.
-  scenes=true
-  [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ] || scenes=false
-
   missing=()
   command -v cargo >/dev/null || missing+=(rust)
   command -v ffmpeg >/dev/null || missing+=(ffmpeg)
-  if $scenes; then command -v uv >/dev/null || missing+=(uv); fi
   if [ ${#missing[@]} -gt 0 ]; then
     command -v brew >/dev/null || stop "Homebrew is needed to install: ${missing[*]}
 Install it from https://brew.sh, then run this installer again."
@@ -55,33 +50,40 @@ Install it from https://brew.sh, then run this installer again."
     stop "The build failed. If it says that Rust is too old, run: rustup update (or: brew upgrade rust)"
   "$BIN/strumline" --help >/dev/null
 
-  if $scenes; then install_scenes; else
-    say "Skipped the scenes: compose needs a Mac with Apple silicon"
-  fi
+  install_skill
+  remove_compose
   add_to_path
 
-  say "Ready. Try: strumline song.mp3 --visual curl --preview"
+  say "Ready. Try: strumline song.mp3 visual=ring scene=lake --preview"
   echo "    To update later: strumline update"
 }
 
-install_scenes() {
-  say "Installing compose and the glow-scenes skill"
+install_skill() {
+  say "Installing the glow-scenes skill"
   if [ -L "$SKILL" ]; then
     echo "$SKILL is a link, so it was left alone."
-  else
-    # Scenes the user added stay. Files that are replaced are kept in a backup folder.
-    backup="$HOME/.cache/strumline-replaced/$(date +%Y-%m-%d-%H%M%S)"
-    mkdir -p "$SKILL"
-    rsync -a --checksum --backup --backup-dir="$backup" --exclude __pycache__ --exclude .DS_Store \
-      "$here/skills/glow-scenes/" "$SKILL/"
-    if [ -d "$backup" ]; then echo "Earlier versions of changed files: $backup"; fi
+    return
   fi
-  if [ -e "$BIN/compose" ] && [[ "$(readlink "$BIN/compose" || true)" != */glow-scenes/scripts/compose.py ]]; then
-    echo "$BIN/compose is another program, so it was left alone. Run $SKILL/scripts/compose.py instead."
-  else
-    ln -sf "$SKILL/scripts/compose.py" "$BIN/compose"
+  # Files that are replaced or no longer used are kept in a backup folder.
+  backup="$HOME/.cache/strumline-replaced/$(date +%Y-%m-%d-%H%M%S)"
+  mkdir -p "$SKILL"
+  # These belonged to compose. The scenes are in strumline now.
+  for old in scripts scenes references; do
+    if [ -e "$SKILL/$old" ]; then
+      mkdir -p "$backup"
+      mv "$SKILL/$old" "$backup/"
+    fi
+  done
+  rsync -a --checksum --backup --backup-dir="$backup" --exclude .DS_Store "$here/skills/glow-scenes/" "$SKILL/"
+  if [ -d "$backup" ]; then echo "Earlier files, with any scenes you added: $backup"; fi
+}
+
+# The command that drew the scenes before strumline did.
+remove_compose() {
+  if [ -L "$BIN/compose" ] && [[ "$(readlink "$BIN/compose")" == */glow-scenes/scripts/compose.py ]]; then
+    rm "$BIN/compose"
+    echo "Removed compose: strumline draws the scenes now, with scene=lake"
   fi
-  "$SKILL/scripts/compose.py" --scenes </dev/null    # also downloads its Python parts
 }
 
 add_to_path() {
