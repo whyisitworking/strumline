@@ -1,15 +1,31 @@
 use skia_safe::{Canvas, Color};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use strumline::draw::Scene;
 use strumline::painter::{Painter, Picture};
 use strumline::video::{DRAFT, Size, workers};
+
+static ALONE: Mutex<()> = Mutex::new(());
+
+/// These tests measure speed and keep every core busy, so they take turns.
+fn alone() -> MutexGuard<'static, ()> {
+    ALONE.lock().unwrap_or_else(|broken| broken.into_inner())
+}
+
+/// Works for exactly this long. Sleeping instead takes up to three times too long on a virtual machine.
+fn work(time: Duration) {
+    let start = Instant::now();
+    while start.elapsed() < time {
+        std::hint::spin_loop();
+    }
+}
 
 /// A colour that tells the picture's number, after some work.
 struct Numbers(Duration);
 
 impl Scene for Numbers {
     fn draw(&self, canvas: &Canvas, t: f64) {
-        std::thread::sleep(self.0);
+        work(self.0);
         canvas.clear(Color::new(0xff00_0000 | (t * 60.0).round() as u32));
     }
 }
@@ -31,7 +47,7 @@ fn watch(painter: &Painter, from: f64, seconds: f64) -> Vec<(f64, usize)> {
             right(&p);
             seen.push((t, p.number));
         }
-        std::thread::sleep(Duration::from_millis(4));
+        work(Duration::from_millis(4));
     }
     seen
 }
@@ -57,6 +73,7 @@ fn rising(seen: &[(f64, usize)]) {
 
 #[test]
 fn a_quick_scene_shows_every_picture() {
+    let _alone = alone();
     let seen = Painter::run(&QUICK, 100.0, DRAFT, |p| watch(p, 0.0, 2.0));
     rising(&seen);
     assert!(seen.len() >= 110, "{} pictures", seen.len());
@@ -64,6 +81,7 @@ fn a_quick_scene_shows_every_picture() {
 
 #[test]
 fn a_slow_scene_skips_but_keeps_up() {
+    let _alone = alone();
     let seen = Painter::run(&Numbers(Duration::from_millis(100)), 100.0, DRAFT, |p| watch(p, 0.0, 3.0));
     rising(&seen);
     assert!(seen.len() > 20, "{} pictures", seen.len());
@@ -72,6 +90,7 @@ fn a_slow_scene_skips_but_keeps_up() {
 
 #[test]
 fn a_very_slow_scene_is_even() {
+    let _alone = alone();
     // Pictures that take half a second must not come in bursts with long gaps between them.
     let seen = Painter::run(&Numbers(Duration::from_millis(500)), 100.0, DRAFT, |p| watch(p, 0.0, 5.0));
     rising(&seen);
@@ -84,6 +103,7 @@ fn a_very_slow_scene_is_even() {
 
 #[test]
 fn a_jump_shows_its_own_picture_first() {
+    let _alone = alone();
     Painter::run(&Numbers(Duration::from_millis(20)), 100.0, DRAFT, |p| {
         watch(p, 50.0, 0.3);
         p.jumped(5.0);
@@ -96,6 +116,7 @@ fn a_jump_shows_its_own_picture_first() {
 
 #[test]
 fn a_new_size_draws_the_same_moment_again() {
+    let _alone = alone();
     Painter::run(&QUICK, 100.0, DRAFT, |p| {
         wait_for(p, 0.0, 0);
         p.resized(Size { width: 90, height: 160, fps: 60 }, 7.0);
@@ -113,6 +134,7 @@ fn a_new_size_draws_the_same_moment_again() {
 
 #[test]
 fn many_jumps_end_at_the_last_one() {
+    let _alone = alone();
     Painter::run(&Numbers(Duration::from_millis(20)), 100.0, DRAFT, |p| {
         for i in 0..200 {
             p.jumped((i * 7 % 90) as f64);
@@ -124,6 +146,7 @@ fn many_jumps_end_at_the_last_one() {
 
 #[test]
 fn the_last_picture_comes_and_it_stops() {
+    let _alone = alone();
     let late = Painter::run(&Numbers(Duration::from_millis(100)), 2.0, DRAFT, |p| {
         let seen = watch(p, 1.5, 0.5);
         if seen.last().is_none_or(|s| s.1 < 120) {
@@ -140,6 +163,7 @@ fn the_last_picture_comes_and_it_stops() {
 #[test]
 #[should_panic(expected = "the window broke")]
 fn a_panic_comes_out() {
+    let _alone = alone();
     Painter::run(&QUICK, 100.0, DRAFT, |_| panic!("the window broke"));
 }
 
@@ -154,6 +178,7 @@ impl Scene for Broken {
 #[test]
 #[should_panic(expected = "a picture could not be drawn")]
 fn a_scene_that_fails_does_not_leave_a_black_window() {
+    let _alone = alone();
     Painter::run(&Broken, 100.0, DRAFT, |p| {
         loop {
             p.show(0.0);
