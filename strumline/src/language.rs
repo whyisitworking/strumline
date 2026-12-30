@@ -3,7 +3,7 @@
 use crate::audio::Part;
 use crate::look::{Look, palette_names};
 use crate::stage::Place;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Error, Result, anyhow, bail, ensure};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -68,10 +68,7 @@ pub fn scene(value: &str) -> Result<Option<Place>> {
         return Ok(Some(place));
     }
     let known: Vec<&str> = Place::ALL.iter().map(|place| place.name()).chain(["none"]).collect();
-    match nearest(value, &known) {
-        Some(near) => bail!("There is no scene called {value}. Did you mean {near}?"),
-        None => bail!("There is no scene called {value}. There are {}.", known.join(", ")),
-    }
+    Err(unknown("scene", value, &known))
 }
 
 /// A value of `size`, `x`, `y`, `join`, `width` or `height`. Only digits, with a point between them if needed.
@@ -246,6 +243,14 @@ impl Colour {
             Colour::Palette(name) => name.clone(),
             Colour::Codes(codes) => codes.iter().map(|c| format!("{c:06x}")).collect::<Vec<_>>().join("+"),
         }
+    }
+}
+
+/// Says that there is no `kind` called `word`, and which there are.
+pub fn unknown(kind: &str, word: &str, known: &[&str]) -> Error {
+    match nearest(word, known) {
+        Some(near) => anyhow!("There is no {kind} called {word}. Did you mean {near}?"),
+        None => anyhow!("There is no {kind} called {word}. There are {}.", known.join(", ")),
     }
 }
 
