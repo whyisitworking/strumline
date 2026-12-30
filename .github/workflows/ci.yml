@@ -15,28 +15,33 @@ jobs:
   test:
     name: Test
     runs-on: macos-latest
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: strumline
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
             strumline/target
           key: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('strumline/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-
       - run: rustup update stable --no-self-update && rustup default stable
       - run: brew install ffmpeg
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked --no-fail-fast
+        env:
+          NEEDS_GPU: 1  # without a graphics chip, the scene tests fail instead of being skipped
 
   install:
     name: Install on a clean Mac
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: brew install shellcheck && shellcheck install.sh
       - run: ./install.sh
       - name: Make a video

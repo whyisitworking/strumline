@@ -2,6 +2,7 @@
 name = "strumline"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.90"
 license = "MIT"
 description = "Turns a song into a video of glowing lines that follow the strums"
 repository = "https://github.com/whyisitworking/strumline"
@@ -28,6 +29,6 @@ winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 opt-level = 2
 
 [lints.clippy]
-# Counting by index reads better in the signal code, and as_chunks needs a very new Rust.
+# Counting by index reads better in the signal code, and chunks_exact reads as well as as_chunks.
 needless_range_loop = "allow"
 chunks_exact_to_as_chunks = "allow"

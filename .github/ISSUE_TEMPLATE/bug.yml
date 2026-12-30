@@ -17,6 +17,14 @@ body:
     validations:
       required: true
   - type: input
+    id: version
+    attributes:
+      label: Your version of strumline
+      description: What `strumline --version` prints. If it is refused, write when you last ran `strumline update`.
+      placeholder: strumline 0.1.0
+    validations:
+      required: true
+  - type: input
     id: mac
     attributes:
       label: Your Mac and macOS version

@@ -86,7 +86,8 @@ put_away() {
   fi
 }
 
-# The command that drew the scenes before strumline did.
+# The command that drew the scenes before strumline did. Only version 0.1.0 had it, and the skill called glow-scenes.
+# Once nobody updates from 0.1.0 any more, this function and the glow-scenes line above can go.
 remove_compose() {
   if [ -L "$BIN/compose" ] && [[ "$(readlink "$BIN/compose")" == */glow-scenes/scripts/compose.py ]]; then
     rm "$BIN/compose"
