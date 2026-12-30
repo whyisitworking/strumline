@@ -1,5 +1,5 @@
 //! Playlists: several songs in one video, from the command or a `.playlist` file to the finished video.
-use crate::{Asked, Cli, Visual, Wish, ask, check_out, draw, label_of_video, sound};
+use crate::{Asked, Cli, Visual, Wish, ask, check_out, draw, label_of_video, page, sound};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -201,12 +201,21 @@ fn plain(all: &Group, songs: &[(PathBuf, Group)], folder: &Path, normal: bool) -
     };
     let mut every = settings(all);
     if normal {
-        let scene = [all].into_iter().chain(songs.iter().map(|(_, own)| own)).any(|g| g.get("scene").is_some_and(|s| s != "none"));
-        let mut values =
-            vec![("scene", "none"), ("size", "1"), ("join", "4"), ("part", "0:00-end"), ("strums", ""), ("out", ""), ("fps", "60")];
-        if scene {
-            values.extend([("width", "1920"), ("height", "1080")]);
-        }
+        // The scene of the first song, which `ask` makes sure is that of all.
+        let scene = songs.first().and_then(|(_, own)| own.get("scene")).or(all.get("scene")).is_some_and(|scene| scene != "none");
+        // As in `shape`.
+        let [width, height] = if scene { ["1920", "1080"] } else { ["1080", "1920"] };
+        let values = [
+            ("scene", "none"),
+            ("size", "1"),
+            ("join", "4"),
+            ("part", "0:00-end"),
+            ("strums", ""),
+            ("out", ""),
+            ("fps", "60"),
+            ("width", width),
+            ("height", height),
+        ];
         for (name, value) in values {
             every.entry(name.into()).or_insert_with(|| value.into());
         }
@@ -547,7 +556,7 @@ fn figure(asked: &Asked, plan: &Plan, song: usize) -> Result<Box<dyn Scene>> {
     let mut timing = plan.timings[song].clone();
     (timing.punch, timing.pitches) = loudness::hear(&decode(&wish.song, RATE, 1, &wish.part)?);
     let visual = Visual::read(&plan.visuals[song])?.expect("a figure was picked");
-    draw(wish, visual, colour(&plan.colours[song])?.look(), &timing)
+    draw(visual, colour(&plan.colours[song])?.look(), &timing, page(wish, asked.size))
 }
 
 /// Draws the pieces that are not there yet, in order.

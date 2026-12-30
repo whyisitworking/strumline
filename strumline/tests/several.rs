@@ -161,6 +161,65 @@ fn a_change_redraws_only_what_it_touches() {
     assert!(read(&file).contains("colour=ember"));
 }
 
+/// The red, green and blue of a picture, or of a video at a moment.
+fn pixels(file: &Path, at: &str) -> Vec<u8> {
+    let out = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(file)
+        .args(["-ss", at, "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    out.stdout
+}
+
+#[test]
+fn figures_on_black_fit_every_shape() {
+    let dir = folder("several-shapes");
+    for (kind, name) in ["a.wav", "b.wav", "c.wav"].iter().enumerate() {
+        song(&dir, name, 3.0, kind);
+    }
+    let songs = ["join=1", "colour=original", "a.wav", "visual=ring", "b.wav", "visual=fern", "c.wav", "visual=curl", "--draft"];
+    for (width, height) in [(1280, 720), (720, 720)] {
+        let shape = [format!("width={width}"), format!("height={height}"), format!("out={width}.mp4")];
+        good(&dir, &[&shape.each_ref().map(String::as_str)[..], &songs].concat());
+        let video = dir.join(format!("{width}.mp4"));
+        assert_eq!(probe(&video, "stream=width,height").trim(), format!("{},{}", width / 2, height / 2));
+        // Away from the joins, each figure stands where it does in a video of its song alone.
+        for (song, visual, at) in [("a", "ring", "1.5"), ("b", "fern", "4.5"), ("c", "curl", "7.5")] {
+            let figure = format!("visual={visual}");
+            good(&dir, &[&shape[0], &shape[1], &format!("{song}.wav"), &figure, "--still", "0:01.5", "--draft"]);
+            let alone = pixels(&dir.join(format!("{song}-{visual}-{width}x{height}-draft-0m01.500.png")), "0");
+            let joined = pixels(&video, at);
+            assert_eq!(alone.len(), joined.len());
+            let off = alone.iter().zip(&joined).map(|(a, b)| a.abs_diff(*b) as f64).sum::<f64>() / alone.len() as f64;
+            let light = alone.iter().map(|v| *v as f64).sum::<f64>() / alone.len() as f64;
+            assert!(off < light / 4.0, "{visual} at {width} x {height}: {off:.2} off, of {light:.2}");
+            // And that is the middle of the picture, where the ring has its dot of light.
+            if visual == "ring" {
+                let (wide, high) = (width as usize / 2, height as usize / 2);
+                let red = alone[(high / 2 * wide + wide / 2) * 3];
+                assert!(red > 100, "no dot in the middle at {width} x {height}: {red}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_normal_size_on_black_can_be_written_out() {
+    let dir = folder("several-normal");
+    song(&dir, "a.wav", 3.0, 0);
+    song(&dir, "b.wav", 3.0, 1);
+    let list = dir.join("several-normal.playlist");
+    std::fs::write(&list, "join=1\n\na.wav\nb.wav\n").unwrap();
+    good(&dir, &["width=1080", "height=1920", "a.wav", "b.wav", "--check"]);
+    // Also when the file has a scene that no song uses.
+    std::fs::write(&list, "scene=lake join=1\n\na.wav  scene=none\nb.wav  scene=none\n").unwrap();
+    good(&dir, &["width=1080", "height=1920", "scene=none", "a.wav", "b.wav", "--check"]);
+    let said = refused(&dir, &["width=1920", "height=1080", "a.wav", "b.wav", "--check"]);
+    assert!(said.contains("width"), "{said}");
+}
+
 #[test]
 fn a_stopped_run_continues() {
     let dir = folder("several-stop");

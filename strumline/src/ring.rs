@@ -1,5 +1,5 @@
 //! A ring of light in which every bar is one pitch, as bright and long as it is loud. Low pitches start at the upper left.
-use crate::draw::{CENTRE, Pulse, Scene, darkness, halo, mix, neon, point, stroke};
+use crate::draw::{CENTRE, Page, Pulse, SHORT, Scene, darkness, halo, mix, neon, point, stroke};
 use crate::look::Look;
 use crate::loudness::PITCHES;
 use crate::spectrum::frame_rate;
@@ -14,6 +14,7 @@ const OPEN: f64 = 0.16;
 const CLOUD: usize = 6;
 
 pub struct Ring {
+    page: Page,
     pulse: Pulse,
     pitches: Vec<[f32; PITCHES]>,
     bar: Color4f,
@@ -23,10 +24,15 @@ pub struct Ring {
 }
 
 impl Ring {
+    /// Draws on a page of another shape.
+    pub fn on(self, page: Page) -> Ring {
+        Ring { page, ..self }
+    }
+
     pub fn from_timing(timing: &Timing, look: impl Into<Look>) -> Ring {
         let look = look.into();
         let [bar, hot, cloud] = [(0xff5a3c, 0.0), (0xffc9a8, 1.0), (0xff2a1a, 0.5)].map(|(c, place)| look.colour(c, place));
-        Ring { pulse: Pulse::hear(timing), pitches: timing.pitches.clone(), bar, hot, cloud, end: timing.end }
+        Ring { page: Page::TALL, pulse: Pulse::hear(timing), pitches: timing.pitches.clone(), bar, hot, cloud, end: timing.end }
     }
 
     fn loud(&self, k: usize, t: f64) -> f64 {
@@ -39,6 +45,7 @@ impl Ring {
 impl Scene for Ring {
     fn draw(&self, canvas: &Canvas, t: f64) {
         darkness(canvas);
+        self.page.enter(canvas, SHORT);
         let (beat, glow) = (self.pulse.beat(t), self.pulse.glow(t));
         let radius = RADIUS * (1.0 + 0.05 * beat);
         // Anticlockwise from the upper left, over the bottom, to the upper right.

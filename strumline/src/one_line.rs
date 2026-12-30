@@ -1,5 +1,5 @@
 //! One light draws one unbroken line, and turns a corner on every strum.
-use crate::draw::{CENTRE, HEIGHT, Pulse, Scene, WIDTH, darkness, ease, halo, mix, neon, point, recent};
+use crate::draw::{CENTRE, Page, Pulse, SHORT, Scene, darkness, ease, halo, mix, neon, point, recent};
 use crate::figure::{FEWEST, Figure, Spot, choose};
 use crate::look::Look;
 use crate::strums::Strum;
@@ -27,13 +27,13 @@ pub struct Camera {
 }
 
 impl Camera {
-    /// Scaled to the length of the song, ending on the whole figure at 80% of the width.
+    /// Scaled to the length of the song, ending on the whole figure at 80% of the shorter side.
     pub fn fit(end: f64, figure: &Figure) -> Camera {
         let (lo, hi) = figure.bounds();
         let out_for = (0.12 * end).clamp(8.0, 17.0);
         let hold = (0.028 * end).clamp(3.0, 5.0);
         // Strums push corners outward by up to half a step on each side.
-        let last = 0.8 * WIDTH / (hi[0] - lo[0] + 1.0).max(hi[1] - lo[1] + 1.0);
+        let last = 0.8 * SHORT / (hi[0] - lo[0] + 1.0).max(hi[1] - lo[1] + 1.0);
         // Very fast playing starts further out, or the light would dart about.
         let first = 66.0 * (5.0 * end / figure.steps() as f64).min(1.0);
         Camera { first, zoom_for: 0.75 * end, out_from: end - hold - out_for, out_for, last }
@@ -41,6 +41,7 @@ impl Camera {
 }
 
 pub struct OneLine {
+    page: Page,
     pulse: Pulse,
     camera: Camera,
     colours: Vec<Color4f>,
@@ -99,6 +100,11 @@ fn turns(strums: &[Strum], end: f64, steps: usize) -> Vec<(f64, Option<usize>)> 
 }
 
 impl OneLine {
+    /// Draws on a page of another shape.
+    pub fn on(self, page: Page) -> OneLine {
+        OneLine { page, ..self }
+    }
+
     pub fn from_timing(timing: &Timing, look: impl Into<Look>) -> Result<OneLine> {
         // Strums too close to tell apart turn one corner together.
         let mut strums = timing.strums.clone();
@@ -170,6 +176,7 @@ impl OneLine {
 
         let (lo, hi) = figure.bounds();
         let mut line = OneLine {
+            page: Page::TALL,
             pulse: Pulse::new(strums, end),
             camera,
             colours: COLOURS.iter().enumerate().map(|(k, &c)| look.colour(c, k as f64 / (COLOURS.len() - 1) as f64)).collect(),
@@ -265,11 +272,12 @@ impl OneLine {
         let newest = (view.along + 0.5) as usize;
         let tip = (view.along - newest as f64 + 0.5).clamp(0.0, 1.0);
         let edge = view.zoom;
+        let [left, top, right, bottom] = self.page.edges();
         let mut path = PathBuilder::new();
         let mut drawing = false;
         for j in from..=to {
             let [x, y] = view.spot(self.points[j]);
-            if !all && !(x > -edge && x < WIDTH + edge && y > -edge && y < HEIGHT + edge) {
+            if !all && !(x > left - edge && x < right + edge && y > top - edge && y < bottom + edge) {
                 drawing = false;
                 continue;
             }
@@ -292,6 +300,7 @@ impl OneLine {
 impl Scene for OneLine {
     fn draw(&self, canvas: &Canvas, t: f64) {
         darkness(canvas);
+        self.page.enter(canvas, SHORT);
         let view = self.view(t);
         let newest = (view.along + 0.5) as usize;
         let width = (view.zoom * 0.055).clamp(1.2, 3.4);

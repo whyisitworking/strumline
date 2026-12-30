@@ -45,7 +45,7 @@ fn the_whole_figure_ends_inside_the_picture() {
         let (top, bottom) = (lit.iter().map(|p| p.1).min().unwrap(), lit.iter().map(|p| p.1).max().unwrap());
         println!("{count} strums, {} steps: {left} to {right} across, {top} to {bottom} down", line.steps());
         assert!(left >= 46 && right <= 494 && right - left > 300 && top > 134 && bottom < 700);
-        save_png(&pixels, &folder(&format!("ending-{count}")).join("end.png"));
+        save_png(&pixels, DRAFT, &folder(&format!("ending-{count}")).join("end.png"));
     }
 }
 

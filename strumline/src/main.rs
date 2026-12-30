@@ -8,7 +8,7 @@ use strumline::audio::{Part, decode, encode_m4a, fade_cuts, parse_time};
 use strumline::circles::Circles;
 use strumline::clicks::add_clicks;
 use strumline::curl::Curl;
-use strumline::draw::Scene;
+use strumline::draw::{Page, Scene};
 use strumline::fern::Fern;
 use strumline::film::Film;
 use strumline::flicker::LIMIT;
@@ -169,7 +169,6 @@ fn shape(settings: &Group, scene: bool, draft: bool) -> Result<(Size, String)> {
         (None, None) => normal,
         _ => bail!("width and height go together. For example: width=1920 height=1080"),
     };
-    ensure!(scene || !settings.contains_key("width"), "width and height need a scene for now. For example: scene=lake");
     let mut label = if size == normal { String::new() } else { format!("-{}x{}", size.width, size.height) };
     if let Some(value) = settings.get("fps") {
         size.fps = fps(value)?;
@@ -309,7 +308,6 @@ fn ask(mut all: Group, mut songs: Vec<(PathBuf, Group)>, cli: &Cli) -> Result<As
     let (size, shape) = shape(&all, scene, cli.draft)?;
     ensure!(!several || !cli.preview, "--preview is for one song. Leave it out, or give one song.");
     ensure!(!several || cli.still.is_empty(), "--still is for one song. Leave it out, or give one song.");
-    ensure!(!scene || !cli.preview, "Scenes cannot be played in a window yet. Leave out --preview.");
 
     // The options' track is checked when it is heard, as it always was.
     let tracks: Vec<&PathBuf> = wishes.iter().filter_map(|wish| wish.strums.as_ref()).filter(|_| h.strums_from.is_none()).collect();
@@ -354,14 +352,19 @@ fn check_out(out: &Path, songs: &[&PathBuf], tracks: &[&PathBuf], keep: bool) ->
     Ok(())
 }
 
-fn draw(_wish: &Wish, visual: Visual, look: Look, timing: &Timing) -> Result<Box<dyn Scene>> {
+/// What a figure is drawn on. In a scene it keeps its own page, and the scene has the shape of the video.
+fn page(wish: &Wish, size: Size) -> Page {
+    if wish.place.is_some() { Page::TALL } else { Page::of(size) }
+}
+
+fn draw(visual: Visual, look: Look, timing: &Timing, page: Page) -> Result<Box<dyn Scene>> {
     Ok(match visual {
-        Visual::Unfurl => Box::new(Unfurl::from_timing(timing, look)),
-        Visual::Curl => Box::new(Curl::from_timing(timing, look)),
-        Visual::OneLine => Box::new(OneLine::from_timing(timing, look)?),
-        Visual::Fern => Box::new(Fern::from_timing(timing, look)),
-        Visual::Circles => Box::new(Circles::from_timing(timing, look)),
-        Visual::Ring => Box::new(Ring::from_timing(timing, look)),
+        Visual::Unfurl => Box::new(Unfurl::from_timing(timing, look).on(page)),
+        Visual::Curl => Box::new(Curl::from_timing(timing, look).on(page)),
+        Visual::OneLine => Box::new(OneLine::from_timing(timing, look)?.on(page)),
+        Visual::Fern => Box::new(Fern::from_timing(timing, look).on(page)),
+        Visual::Circles => Box::new(Circles::from_timing(timing, look).on(page)),
+        Visual::Ring => Box::new(Ring::from_timing(timing, look).on(page)),
     })
 }
 
@@ -500,12 +503,8 @@ fn main() -> Result<()> {
         None => Look::default(),
     };
     let label = label(&wish, visual, &shape);
-    let scene = draw(&wish, visual, look, &timing)?;
+    let scene = draw(visual, look, &timing, page(&wish, size))?;
     let place = wish.place;
-    if cli.preview {
-        let title = format!("{} - {}", song.file_stem().unwrap_or_default().display(), visual.name());
-        return play(&*scene, timing.end, &title, |rate| sound(song, &part, rate));
-    }
     let film: Box<dyn Film> = match place {
         Some(place) => {
             println!("Preparing the scene");
@@ -513,6 +512,10 @@ fn main() -> Result<()> {
         }
         None => Box::new(scene),
     };
+    if cli.preview {
+        let title = format!("{} - {}", song.file_stem().unwrap_or_default().display(), visual.name());
+        return play(&*film, timing.end, size, &title, |rate| sound(song, &part, rate));
+    }
     let name = |ending: &str| beside(song, &part, strums, &format!("{label}{ending}"));
     if !moments.is_empty() {
         for (t, moment) in moments {

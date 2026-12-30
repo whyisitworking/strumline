@@ -2,13 +2,51 @@
 use crate::spectrum::frame_rate;
 use crate::strums::Strum;
 use crate::timing::Timing;
+use crate::video::Size;
 use skia_safe::gradient::{Colors, Gradient, Interpolation, shaders};
 use skia_safe::{BlendMode, Canvas, Color, Color4f, Paint, PaintCap, PaintJoin, PaintStyle, Path, Point, Rect, Shader, TileMode};
 
-/// Visuals are drawn in these units, whatever the size of the video.
-pub const WIDTH: f64 = 540.0;
-pub const HEIGHT: f64 = 960.0;
+/// The middle of a figure, in the units that figures are drawn in. `Page::enter` moves it to where it belongs in the video.
 pub const CENTRE: [f64; 2] = [270.0, 430.0];
+/// The shorter side of a page.
+pub const SHORT: f64 = 540.0;
+
+/// What a figure is drawn on. It has the shape of the video, and its shorter side is always 540 units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Page {
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Page {
+    /// The usual page, and the one for figures in a scene.
+    pub const TALL: Page = Page { width: SHORT, height: 960.0 };
+
+    pub fn of(size: Size) -> Page {
+        let (width, height) = (size.width as f64, size.height as f64);
+        let short = width.min(height);
+        Page { width: SHORT * width / short, height: SHORT * height / short }
+    }
+
+    /// Where the middle of the figure is: a little above the middle in tall videos, and exactly there in all others.
+    pub fn centre(&self) -> [f64; 2] {
+        let down = if self.height > self.width { self.height * CENTRE[1] / Page::TALL.height } else { self.height / 2.0 };
+        [self.width / 2.0, down]
+    }
+
+    /// Puts the figure in the middle, and makes it smaller if the page is less than `needs` high.
+    pub fn enter(&self, canvas: &Canvas, needs: f64) {
+        let small = (self.height / needs).min(1.0) as f32;
+        canvas.translate(point(self.centre())).scale((small, small)).translate(-point(CENTRE));
+    }
+
+    /// The left, top, right and bottom edge of the page, as a figure of full size sees them.
+    pub fn edges(&self) -> [f64; 4] {
+        let [x, y] = self.centre();
+        let (left, top) = (CENTRE[0] - x, CENTRE[1] - y);
+        [left, top, left + self.width, top + self.height]
+    }
+}
 
 /// A drawing that depends only on the moment in the song.
 pub trait Scene: Sync {

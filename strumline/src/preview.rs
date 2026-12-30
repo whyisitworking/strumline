@@ -1,8 +1,8 @@
-//! Plays a scene with its song in a window.
-use crate::draw::Scene;
+//! Plays a film with its song in a window.
+use crate::film::Film;
 use crate::painter::{Painter, Picture};
 use crate::transport::Transport;
-use crate::video::{FULL, Size};
+use crate::video::Size;
 use anyhow::{Context, Result, anyhow};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{ErrorKind, OutputCallbackInfo, Stream};
@@ -11,8 +11,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-/// In points, small enough for a laptop screen, and the same shape as the video.
-const WINDOW: (usize, usize) = (486, 864);
+/// The most a window takes at first, in points. That is small enough for a laptop screen.
+const LARGEST: (f64, f64) = (960.0, 864.0);
 /// How far Left and Right go, in seconds.
 const JUMP: f64 = 5.0;
 /// How long to look for a sound device after one went away. Changing over takes a moment.
@@ -126,14 +126,22 @@ impl InputCallback for Keys {
 /// The size of the pictures for a window of this many points. The window library scales without smoothing, so each
 /// pixel of a picture should be one of the screen: a laptop has two for each point. A window too tall for a laptop is
 /// on an ordinary screen, which has one.
-pub fn fitting(window: (usize, usize)) -> Size {
-    let width = window.0.min(window.1 * 9 / 16).max(1) as i32;
-    let width = if width * 2 <= FULL.width { width * 2 } else { width.min(FULL.width) };
-    Size { width, height: (width as f64 * 16.0 / 9.0).round() as i32, fps: FULL.fps }
+pub fn fitting(points: (usize, usize), video: Size) -> Size {
+    let (wide, high) = (video.width as usize, video.height as usize);
+    let width = points.0.min(points.1 * wide / high).max(1) as i32;
+    let width = if width * 2 <= video.width { width * 2 } else { width.min(video.width) };
+    Size { width, height: ((width as f64 * high as f64 / wide as f64).round() as i32).max(1), ..video }
+}
+
+/// The size of a new window in points, in the shape of the video.
+pub fn window(video: Size) -> (usize, usize) {
+    let (width, height) = (video.width as f64, video.height as f64);
+    let scale = (LARGEST.0 / width).min(LARGEST.1 / height);
+    ((width * scale).round() as usize, (height * scale).round() as usize)
 }
 
 /// Plays until the window is closed. `sound_at` gives the song in stereo at a number of samples a second.
-pub fn play(scene: &dyn Scene, end: f64, title: &str, sound_at: impl Fn(u32) -> Result<Vec<f32>>) -> Result<()> {
+pub fn play(film: &(impl Film + ?Sized), end: f64, size: Size, title: &str, sound_at: impl Fn(u32) -> Result<Vec<f32>>) -> Result<()> {
     let sound_at = |rate: u32| -> Result<Vec<f32>> {
         let mut sound = sound_at(rate)?;
         sound.resize((end * rate as f64).round() as usize * 2, 0.0);
@@ -142,7 +150,8 @@ pub fn play(scene: &dyn Scene, end: f64, title: &str, sound_at: impl Fn(u32) -> 
     // `open` sees that this is no real rate, and gets the sound.
     let player = Arc::new(Mutex::new(Player { transport: Transport::new(vec![], 1), rate: 0, filled: Instant::now() }));
     let options = WindowOptions { resize: true, scale_mode: ScaleMode::AspectRatioStretch, ..WindowOptions::default() };
-    let mut window = Window::new(title, WINDOW.0, WINDOW.1, options).map_err(|e| anyhow!("Could not open a window ({e})"))?;
+    let (wide, high) = window(size);
+    let mut window = Window::new(title, wide, high, options).map_err(|e| anyhow!("Could not open a window ({e})"))?;
     // Twice as often as there are pictures: the pause between looks is always a little too long.
     window.set_target_fps(120);
     let (tell, keys) = channel();
@@ -150,10 +159,10 @@ pub fn play(scene: &dyn Scene, end: f64, title: &str, sound_at: impl Fn(u32) -> 
     println!("Space: pause or play   Left and Right: jump 5 seconds   Esc: close");
 
     let bad = |e| anyhow!("Could not draw in the window ({e})");
-    window.update_with_buffer(&vec![0; WINDOW.0 * WINDOW.1], WINDOW.0, WINDOW.1).map_err(bad)?;
+    window.update_with_buffer(&vec![0; wide * high], wide, high).map_err(bad)?;
     let mut points = window.get_size();
 
-    Painter::run(scene, end, fitting(points), |painter| {
+    Painter::run(film, end, fitting(points, size), |painter| {
         let mut speaker = Speaker::open(&player, &sound_at)?;
         while window.is_open() {
             if speaker.changed.try_recv().is_ok() {
@@ -177,7 +186,7 @@ pub fn play(scene: &dyn Scene, end: f64, title: &str, sound_at: impl Fn(u32) -> 
             }
             if window.get_size() != points {
                 points = window.get_size();
-                painter.resized(fitting(points), heard(&player));
+                painter.resized(fitting(points, size), heard(&player));
             }
             // Only new pictures go to the screen: others would queue up and make the next ones late.
             match painter.show(heard(&player)) {

@@ -1,6 +1,6 @@
 //! Every strong strum leaves the centre as light, and splits at each fork.
 use crate::curves::PER_SECOND;
-use crate::draw::{CENTRE, Curve, Pulse, Scene, darkness, follow, halo, mix, neon, point, recent, stroke};
+use crate::draw::{CENTRE, Curve, Page, Pulse, Scene, darkness, follow, halo, mix, neon, point, recent, stroke};
 use crate::look::Look;
 use crate::strums::Strum;
 use crate::timing::Timing;
@@ -13,7 +13,11 @@ const ARMS: usize = 6;
 const STEP: f64 = 0.2;
 const COLOURS: [u32; FORKS] = [0xffe2b8, 0xffc08a, 0xff946c, 0xff6a6a, 0xf04b7e, 0xc93c94];
 
+/// The height it takes at most, measured over whole songs.
+const NEEDS: f64 = 910.0;
+
 pub struct Unfurl {
+    page: Page,
     pulse: Pulse,
     /// How open it is, from 0 to 1.
     open: Curve,
@@ -23,6 +27,11 @@ pub struct Unfurl {
 }
 
 impl Unfurl {
+    /// Draws on a page of another shape.
+    pub fn on(self, page: Page) -> Unfurl {
+        Unfurl { page, ..self }
+    }
+
     pub fn from_timing(timing: &Timing, look: impl Into<Look>) -> Unfurl {
         let energy = timing.energy.iter().map(|e| *e as f64).collect();
         Unfurl { pulse: Pulse::hear(timing), ..Unfurl::new(&timing.strums, timing.end, follow(energy, PER_SECOND), look) }
@@ -31,6 +40,7 @@ impl Unfurl {
     pub fn new(strums: &[Strum], end: f64, open: Curve, look: impl Into<Look>) -> Unfurl {
         let look = look.into();
         Unfurl {
+            page: Page::TALL,
             pulse: Pulse::new(strums, end),
             open,
             colours: COLOURS.iter().enumerate().map(|(d, &c)| look.colour(c, d as f64 / (FORKS - 1) as f64)).collect(),
@@ -43,6 +53,7 @@ impl Unfurl {
 impl Scene for Unfurl {
     fn draw(&self, canvas: &Canvas, t: f64) {
         darkness(canvas);
+        self.page.enter(canvas, NEEDS);
         let glow = self.pulse.glow(t);
         halo(canvas, CENTRE, 44.0 + 58.0 * glow, self.centre, 0.3 + 0.5 * glow);
         let lights: Vec<_> = recent(&self.pulse.accents, t, FORKS as f64 * STEP + 0.35).collect();

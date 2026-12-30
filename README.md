@@ -111,8 +111,9 @@ Then run `strumline "Night songs.playlist" --force`, where `--force` replaces th
 | `part=0:20-0:50` | Use only this part of the song. `part=0:20-end` goes to its end |
 | `strums=guitar.wav` | Find the strums in a separate track of the same song |
 | `out=evening.mp4` | Where to save the video. Stands before the first song |
+| `width=1920 height=1080` | The size of the video, on black or in a scene. Stands before the first song |
 
-`join`, `part` and `strums` can also stand before the first song. `part`, `strums` and `out` work for a single song too.
+`join`, `part` and `strums` can also stand before the first song. `part`, `strums`, `out`, `width` and `height` work for a single song too. Without a size, videos on black are 1080 × 1920 and those in a scene 1920 × 1080.
 
 Add `--check` to see the times, figures and colours without drawing. Finished pieces are kept in a folder ending in `.parts`, which you can delete at any time.
 

@@ -1,5 +1,5 @@
 //! A light circles without end. Each strong strum leaves a curl behind it that unrolls and drifts outward.
-use crate::draw::{CENTRE, FALL, Pulse, Scene, darkness, ease, halo, mix, neon, point, recent};
+use crate::draw::{CENTRE, FALL, Page, Pulse, SHORT, Scene, darkness, ease, halo, mix, neon, point, recent};
 use crate::look::Look;
 use crate::strums::Strum;
 use crate::timing::Timing;
@@ -12,8 +12,14 @@ const WIDEN: f64 = 0.098;
 /// The circle the light runs on.
 const RADIUS: f64 = 74.0;
 const BANDS: usize = 9;
+/// Lines in each band, and how far out the spiral goes on the usual page.
+const PIECES: f64 = 26.0;
+const OUTER: f64 = 760.0;
+/// How much further than the farthest corner the spiral goes, so that its end is never seen.
+const BEYOND: f64 = 1.27;
 
 pub struct Fern {
+    page: Page,
     pulse: Pulse,
     look: Look,
     light: Color4f,
@@ -35,19 +41,25 @@ fn curl(path: &mut PathBuilder, mut p: [f64; 2], mut way: f64, mut length: f64, 
 }
 
 impl Fern {
+    /// Draws on a page of another shape.
+    pub fn on(self, page: Page) -> Fern {
+        Fern { page, ..self }
+    }
+
     pub fn from_timing(timing: &Timing, look: impl Into<Look>) -> Fern {
         Fern { pulse: Pulse::hear(timing), ..Fern::new(&timing.strums, timing.end, look) }
     }
 
     pub fn new(strums: &[Strum], end: f64, look: impl Into<Look>) -> Fern {
         let look = look.into();
-        Fern { pulse: Pulse::new(strums, end), light: look.colour(0xf3ff8a, 0.0), look }
+        Fern { page: Page::TALL, pulse: Pulse::new(strums, end), light: look.colour(0xf3ff8a, 0.0), look }
     }
 }
 
 impl Scene for Fern {
     fn draw(&self, canvas: &Canvas, t: f64) {
         darkness(canvas);
+        self.page.enter(canvas, SHORT);
         // After the song the light does not stop dead: it slows down as the glow dies away.
         let (heard, left) = self.pulse.heard(t);
         let coast = (self.pulse.way(heard) - self.pulse.way(heard - 0.05)) / 0.05 * FALL * (1.0 - left);
@@ -58,12 +70,18 @@ impl Scene for Fern {
             let r = RADIUS * (WIDEN * q).exp() * (1.0 + 0.12 * self.pulse.beat(t - q * 0.025));
             (r, [CENTRE[0] + (ahead - q).cos() * r, CENTRE[1] + (ahead - q).sin() * r])
         };
-        let reach = (ahead + 2.2).min((760.0 / RADIUS).ln() / WIDEN);
+        let [left, top, right, bottom] = self.page.edges();
+        let corner = (CENTRE[0] - left).max(right - CENTRE[0]).hypot((CENTRE[1] - top).max(bottom - CENTRE[1]));
+        let outer = OUTER.max(BEYOND * corner);
+        let turns = |r: f64| (r / RADIUS).ln() / WIDEN;
+        let reach = (ahead + 2.2).min(turns(outer));
+        // A larger spiral needs more pieces to look round.
+        let pieces = (PIECES * turns(outer) / turns(OUTER) * (outer / OUTER).sqrt()).ceil() as usize;
         for k in 0..BANDS {
             let share = k as f64 / BANDS as f64;
             let mut path = PathBuilder::new();
-            for i in 0..=26 {
-                let p = point(behind(reach * (share + i as f64 / 26.0 / BANDS as f64)).1);
+            for i in 0..=pieces {
+                let p = point(behind(reach * (share + i as f64 / pieces as f64 / BANDS as f64)).1);
                 if i == 0 {
                     path.move_to(p)
                 } else {

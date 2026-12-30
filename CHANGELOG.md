@@ -6,6 +6,8 @@
 - Several songs in one video: `strumline scene=lake "Song A.wav" "Song B.wav"`. The figures change smoothly from song to song in one scene. The songs and their settings are kept in a `.playlist` file that you can change, only what changed is drawn again, and a stopped run continues.
 - New settings: `join`, `part`, `strums` and `out`. `--check` shows what would be made, and `--force` replaces a video that is already there.
 - Figures now die away gently after the end of their song.
+- Videos of any size, on black or in a scene, for one song or several: `width=1920 height=1080`, each an even number from 240 to 3840.
+- `--preview` also plays a figure in its scene.
 - Settings such as `visual=ring` after the song. `--visual` and the other options work as before, but not together with settings.
 - Without a figure, `strumline song.mp3` draws the ring.
 
