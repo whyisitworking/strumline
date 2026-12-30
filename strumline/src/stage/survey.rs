@@ -41,13 +41,9 @@ struct Moment {
 }
 
 impl Survey {
-    /// `page` and `plane`, the plane that lit the pictures of the scene, are both in units. Scenes that are drawn have no plane.
-    pub fn of(figure: &dyn Scene, end: f64, page: &Page, plane: Option<[f64; 4]>) -> Survey {
-        Survey::around(figure, end, 0.0, page, plane)
-    }
-
-    /// The same, and the light of the figure from `margin` seconds before the song until `margin` after it.
-    /// Everything else comes from the song itself.
+    /// Finds the light of the figure from `margin` seconds before the song until `margin` after it. Everything else comes from
+    /// the song itself. `page` and `plane`, the plane that lit the pictures of the scene, are both in units. Scenes that are
+    /// drawn have no plane.
     pub fn around(figure: &dyn Scene, end: f64, margin: f64, page: &Page, plane: Option<[f64; 4]>) -> Survey {
         let frames = ((end * RATE).ceil() as usize).max(1);
         let before = (margin * RATE).ceil() as usize;

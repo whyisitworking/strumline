@@ -14,8 +14,8 @@ const AHEAD: usize = 12;
 pub struct Picture {
     pub number: usize,
     pub size: Size,
-    /// What the film gives, four bytes in each.
-    pub pixels: Vec<u32>,
+    /// What the film gives.
+    pub pixels: Vec<u8>,
 }
 
 pub struct Painter {
@@ -144,7 +144,6 @@ impl Painter {
 
             let start = Instant::now();
             let pixels = film.picture(number as f64 / RATE, size);
-            let pixels = pixels.as_chunks::<4>().0.iter().map(|p| u32::from_le_bytes([p[0], p[1], p[2], p[3]])).collect();
             let took = start.elapsed().as_secs_f64();
 
             work = self.lock();

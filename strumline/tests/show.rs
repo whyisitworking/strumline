@@ -128,7 +128,7 @@ fn the_margin_only_adds_faded_colours_before_and_after() {
     let page = Page { x: 752.0, y: 39.775, width: 416.0 };
     let plane = Some([752.0, 39.775, 416.0, 739.556]);
     let block = Block { from: -0.5, until: 2.5, ..Block::new(0.0, 0.0, 540.0, 960.0) };
-    let short = Survey::of(&block, 2.0, &page, plane);
+    let short = Survey::around(&block, 2.0, 0.0, &page, plane);
     let long = Survey::around(&block, 2.0, 1.0, &page, plane);
     for t in [0.0, 0.01, 0.5, 1.234, 59.0 / 30.0] {
         assert_eq!(short.colours(t), long.colours(t), "at {t} s");
@@ -253,8 +253,8 @@ fn pictures_without_sound_match_the_saved_video() {
 
 /// A stop is for the whole program, so it is tried in a program of its own.
 #[test]
-fn drawing_pictures_stops_and_says_so() {
-    let name = "drawing_pictures_stops_and_says_so";
+fn drawing_stops_and_says_so() {
+    let name = "drawing_stops_and_says_so";
     if std::env::var_os("STOP_HERE").is_none() {
         let done =
             Command::new(std::env::current_exe().unwrap()).args([name, "--exact", "--nocapture"]).env("STOP_HERE", "1").output().unwrap();
@@ -262,7 +262,8 @@ fn drawing_pictures_stops_and_says_so() {
         assert!(done.status.success() && said.contains("1 passed"), "{said}");
         return;
     }
-    let out = folder("show-stop").join("piece.mp4");
+    let dir = folder("show-stop");
+    let out = dir.join("piece.mp4");
     catch_stop();
     assert!(!stopped());
     let stop = |done: usize, _| {
@@ -275,4 +276,9 @@ fn drawing_pictures_stops_and_says_so() {
     };
     let error = draw_pictures(&Block::new(0.0, 0.0, 100.0, 100.0), 0..3000, TALL, &out, stop).unwrap_err();
     assert_eq!(error.to_string(), "stopped");
+    // The video of one song says the same, and leaves nothing.
+    let video = dir.join("video.mp4");
+    let error = save(&Block::new(0.0, 0.0, 100.0, 100.0), &[0.0; 960], 1.0, TALL, &video, |_, _| {}).unwrap_err();
+    assert_eq!(error.to_string(), "stopped");
+    assert!(std::fs::read_dir(&dir).unwrap().all(|file| file.unwrap().path() == out));
 }

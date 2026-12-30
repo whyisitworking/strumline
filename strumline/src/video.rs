@@ -1,15 +1,15 @@
 //! Pictures and sound in, a finished MP4 out.
-use crate::audio::{file_url, start};
+use crate::audio::{Leftover, complaints, file_url, start};
 use crate::bright::{encoded, ordinary};
 use crate::draw::{SHORT, Scene};
 use crate::film::Film;
 use crate::flicker::{Flicker, Watch, squares};
 use anyhow::{Context, Result, bail};
 use skia_safe::{AlphaType, ColorType, ImageInfo, surfaces};
-use std::fs::File;
-use std::io::{Error, Read, Write};
+use std::fs::{File, TryLockError};
+use std::io::{Error, Write};
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::sync_channel;
@@ -69,15 +69,12 @@ pub fn stopped() -> bool {
     STOPPED.load(Relaxed)
 }
 
-/// Files that must not stay behind, whatever happens.
-struct Leftovers<'a>(&'a [PathBuf]);
-
-impl Drop for Leftovers<'_> {
-    fn drop(&mut self) {
-        for file in self.0 {
-            let _ = std::fs::remove_file(file);
-        }
+/// Says which video could not be made, unless it was stopped. Ctrl-C also reaches ffmpeg, which may be the first to complain.
+fn unless_stopped<T>(done: Result<T>, out: &Path) -> Result<T> {
+    if done.is_err() && stopped() {
+        bail!("stopped");
     }
+    done.with_context(|| format!("Could not write {}", out.display()))
 }
 
 /// Draws every frame and saves it with `sound`. `progress` hears how many frames are done, out of how many.
@@ -94,19 +91,19 @@ pub fn save(
     let [pictures, samples] = ["part.mp4", "part.f32"].map(|e| out.with_extension(e));
     // The sound file is also the lock: two runs writing the same video would ruin it.
     let mut lock = File::options().write(true).create(true).truncate(false).open(&samples).with_context(said)?;
-    if lock.try_lock().is_err() {
-        bail!("{} is already being made", out.display());
+    match lock.try_lock() {
+        Err(TryLockError::WouldBlock) => bail!("{} is already being made", out.display()),
+        locked => locked.map_err(Error::from).with_context(said)?,
     }
     // Ctrl-C ends the save instead of the program, so that nothing half-finished is left.
     catch_stop();
-    let files = [pictures, samples];
-    let _leftovers = Leftovers(&files);
+    let [pictures, samples] = [pictures, samples].map(Leftover);
     lock.set_len(0).with_context(said)?;
     let sound = &sound[..sound.len().min((end * SOUND_RATE as f64).round() as usize * 2)];
     lock.write_all(&sound.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>()).with_context(said)?;
     let frames = 0..(end * size.fps as f64).ceil() as usize;
-    let flicker = write(film, frames, size, &files[0], Some(&files[1]), progress).with_context(said)?;
-    std::fs::rename(&files[0], out).with_context(said)?;
+    let flicker = unless_stopped(write(film, frames, size, &pictures.0, Some(&samples.0), progress), out)?;
+    std::fs::rename(&pictures.0, out).with_context(said)?;
     Ok(flicker)
 }
 
@@ -119,12 +116,7 @@ pub fn draw_pictures(
     out: &Path,
     progress: impl Fn(usize, usize),
 ) -> Result<Flicker> {
-    let drawn = write(film, frames, size, out, None, progress);
-    // Ctrl-C also reaches ffmpeg, which may be the first to complain.
-    if drawn.is_err() && stopped() {
-        bail!("stopped");
-    }
-    drawn.with_context(|| format!("Could not write {}", out.display()))
+    unless_stopped(write(film, frames, size, out, None, progress), out)
 }
 
 /// H.264, which plays everywhere.
@@ -188,17 +180,13 @@ fn write(
             .stderr(Stdio::piped()),
     )?;
     let mut pipe = child.stdin.take().expect("stdin was piped");
-    let mut errors = child.stderr.take().expect("stderr was piped");
+    let errors = child.stderr.take().expect("stderr was piped");
     let (first, frames) = (frames.start, frames.len());
     let workers = workers();
     // Each worker draws every nth frame, and waits when it is two ahead, so frames arrive in order.
     let mut watch = Watch::new(size.fps);
     let (sent, why) = std::thread::scope(|scope| {
-        let listener = scope.spawn(move || {
-            let mut why = vec![];
-            let _ = errors.read_to_end(&mut why);
-            String::from_utf8_lossy(&why).trim().to_owned()
-        });
+        let listener = scope.spawn(|| complaints(errors));
         let (lanes, artists): (Vec<_>, Vec<_>) = (0..workers)
             .map(|w| {
                 let (give, take) = sync_channel(2);

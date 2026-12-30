@@ -1,4 +1,5 @@
 //! One light draws one unbroken line, and turns a corner on every strum.
+use crate::curves::PER_SECOND;
 use crate::draw::{CENTRE, Page, Pulse, SHORT, Scene, darkness, ease, halo, mix, neon, point, recent};
 use crate::figure::{FEWEST, Figure, Spot, choose};
 use crate::look::Look;
@@ -107,24 +108,24 @@ impl OneLine {
 
     pub fn from_timing(timing: &Timing, look: impl Into<Look>) -> Result<OneLine> {
         // Strums too close to tell apart turn one corner together.
-        let mut strums = timing.strums.clone();
-        strums.dedup_by(|b, a| {
+        let mut timing = timing.clone();
+        timing.strums.dedup_by(|b, a| {
             let same = b.0 - a.0 < 0.03;
             if same {
                 a.1 = a.1.max(b.1);
             }
             same
         });
-        let strums = &strums;
+        let strums = &timing.strums;
         let spare = (strums.len() / 50).max(6);
         let Some((heads, order)) = choose(strums.len(), spare) else {
             bail!("One line needs at least {FEWEST} strums, and this has {}. Use a longer part, or another visual", strums.len());
         };
         let figure = Figure::new(heads, order);
         let camera = Camera::fit(timing.end, &figure);
-        let height = |t: f64| timing.height.get((t * 10.0).round() as usize).or(timing.height.last()).map_or(0.5, |h| *h as f64);
+        let height = |t: f64| timing.height.get((t * PER_SECOND).round() as usize).or(timing.height.last()).map_or(0.5, |h| *h as f64);
         let heights: Vec<f64> = strums.iter().map(|s| height(s.0)).collect();
-        let pulse = Pulse::hear(&Timing { strums: strums.clone(), ..timing.clone() });
+        let pulse = Pulse::hear(&timing);
         Ok(OneLine { pulse, ..OneLine::new(strums, &heights, timing.end, &figure, camera, look) })
     }
 

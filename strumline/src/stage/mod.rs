@@ -300,7 +300,7 @@ impl Stage {
             .as_ref()
             .map_or(0.0, |plates| gain(self.rules.light, plates.top(&survey.bright).max(plates.top(&survey.brightest) / BRIGHTEST)));
         let soft = soft_edges(&self.rules, &survey, moved);
-        Actor { gain, soft, wish: Wish { size: wish.size, x: wish.x, y: wish.y }, figure, survey }
+        Actor { gain, soft, wish: *wish, figure, survey }
     }
 
     /// The picture of the scene at the moment `t` of the video, lit by these figures.
@@ -381,7 +381,7 @@ impl Film for Stage {
 }
 
 impl Stage {
-    fn draw(&self, roles: &[Role], t: f64, size: Size, bright: bool) -> Option<Vec<u8>> {
+    fn draw(&self, roles: &[Role], t: f64, size: Size, bright: bool) -> Result<Vec<u8>> {
         let (w, h) = (size.width as u32, size.height as u32);
         // The light pictures were cut for one shape of frame.
         debug_assert!((self.size.width * size.height - self.size.height * size.width).abs() <= self.size.width.max(self.size.height) * 2);
@@ -411,7 +411,7 @@ impl Stage {
             })
             .collect();
 
-        self.gpu.try_frame(size, bright, |frame| {
+        self.gpu.frame(size, bright, |frame| {
             let maps = self.plates.as_ref().map_or(&self.tools.clear, |plates| &plates.maps);
             let in_units = page.in_units(&window);
             // The scene takes its own size from the figure, so without one it needs an empty picture.

@@ -3,7 +3,7 @@ use strumline::pick::{alike, colours, visuals};
 
 fn all_auto(songs: usize) -> (Vec<String>, Vec<String>) {
     let figures = visuals(&vec![None; songs], &vec![500; songs]);
-    let colours = colours(&vec![Some("auto"); songs], &figures);
+    let colours = colours(&vec![None; songs], &figures);
     (figures, colours)
 }
 

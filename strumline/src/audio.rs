@@ -1,9 +1,9 @@
 //! Sound in and out, through ffmpeg.
 use anyhow::{Context, Result, bail};
 use std::ffi::OsString;
-use std::io::{ErrorKind, Write};
-use std::path::Path;
-use std::process::{Command, Stdio};
+use std::io::{ErrorKind, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{ChildStderr, Command, Stdio};
 
 /// The stretch of a song to use, in seconds.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -39,6 +39,15 @@ pub fn parse_time(text: &str) -> Result<f64> {
     }
 }
 
+/// A file that must not stay behind, whatever happens.
+pub(crate) struct Leftover(pub PathBuf);
+
+impl Drop for Leftover {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 /// "file:" keeps ffmpeg from reading a leading dash or a colon as something else.
 pub(crate) fn file_url(path: &Path) -> OsString {
     let mut url = OsString::from("file:");
@@ -51,6 +60,13 @@ pub(crate) fn start(command: &mut Command) -> Result<std::process::Child> {
         ErrorKind::NotFound => anyhow::anyhow!("ffmpeg is not installed. Install it with: brew install ffmpeg"),
         _ => e.into(),
     })
+}
+
+/// What ffmpeg says until it ends. It has to be read all the while, or ffmpeg waits.
+pub(crate) fn complaints(mut errors: ChildStderr) -> String {
+    let mut why = vec![];
+    let _ = errors.read_to_end(&mut why);
+    String::from_utf8_lossy(&why).trim().to_owned()
 }
 
 /// Decodes part of a file to interleaved samples.
@@ -76,12 +92,12 @@ pub fn decode(path: &Path, rate: u32, channels: u16, part: &Part) -> Result<Vec<
 
 /// Writes AAC sound, under a temporary name until it is complete.
 pub fn encode_m4a(samples: &[f32], rate: u32, channels: u16, out: &Path) -> Result<()> {
-    let temporary = out.with_extension("part.m4a");
+    let temporary = Leftover(out.with_extension("part.m4a"));
     let mut child = start(
         Command::new("ffmpeg")
             .args(["-v", "error", "-y", "-f", "f32le", "-ar", &rate.to_string(), "-ac", &channels.to_string(), "-i", "-"])
             .args(["-c:a", "aac", "-b:a", "256k", "-f", "ipod"])
-            .arg(file_url(&temporary))
+            .arg(file_url(&temporary.0))
             .stdin(Stdio::piped())
             .stderr(Stdio::piped()),
     )?;
@@ -89,11 +105,9 @@ pub fn encode_m4a(samples: &[f32], rate: u32, channels: u16, out: &Path) -> Resu
     let sent = child.stdin.take().expect("stdin was piped").write_all(&bytes);
     let done = child.wait_with_output()?;
     if sent.is_err() || !done.status.success() {
-        let _ = std::fs::remove_file(&temporary);
         bail!("Could not write {} ({})", out.display(), String::from_utf8_lossy(&done.stderr).trim());
     }
-    std::fs::rename(&temporary, out)?;
-    Ok(())
+    Ok(std::fs::rename(&temporary.0, out)?)
 }
 
 /// Softens the ends of a stretch that was cut out of a song.

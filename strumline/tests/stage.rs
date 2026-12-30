@@ -36,11 +36,13 @@ fn a_shader_fills_a_picture() {
     // Rows of 1082 pixels do not fit the steps of 256 bytes that graphics chips like.
     for (width, height) in [(1920, 1080), (1082, 1922), (3840, 2160)] {
         let size = size(width, height);
-        let picture = gpu.frame(size, |frame| {
-            let all = frame.texture(width as u32, height as u32);
-            frame.run(&fill, &[1.0f32, 0.5, 0.0, 1.0], &[], &all);
-            frame.show(&all);
-        });
+        let picture = gpu
+            .frame(size, false, |frame| {
+                let all = frame.texture(width as u32, height as u32);
+                frame.run(&fill, &[1.0f32, 0.5, 0.0, 1.0], &[], &all);
+                frame.show(&all);
+            })
+            .unwrap();
         assert_eq!(picture.len(), (width * height * 4) as usize);
         assert!(picture.chunks_exact(4).all(|p| p[..3] == [0, 128, 255]), "{width} x {height}");
     }
@@ -56,11 +58,13 @@ fn many_threads_get_their_own_pictures() {
             scope.spawn(move || {
                 for number in 0..20u8 {
                     let grey = thread * 20 + number;
-                    let picture = gpu.frame(size(640, 360), |frame| {
-                        let all = frame.texture(640, 360);
-                        frame.run(fill, &[grey as f32 / 255.0; 4], &[], &all);
-                        frame.show(&all);
-                    });
+                    let picture = gpu
+                        .frame(size(640, 360), false, |frame| {
+                            let all = frame.texture(640, 360);
+                            frame.run(fill, &[grey as f32 / 255.0; 4], &[], &all);
+                            frame.show(&all);
+                        })
+                        .unwrap();
                     assert!(picture.chunks_exact(4).all(|p| p[..3] == [grey; 3]), "thread {thread}, picture {number}");
                 }
             });
@@ -87,7 +91,7 @@ const HALL: [f64; 4] = [752.0, 39.775, 416.0, 739.556];
 
 fn survey(figure: &dyn Scene, end: f64) -> Survey {
     let page = Page { x: HALL[0], y: HALL[1], width: HALL[2] };
-    Survey::of(figure, end, &page, Some(HALL))
+    Survey::around(figure, end, 0.0, &page, Some(HALL))
 }
 
 #[test]
@@ -328,8 +332,9 @@ fn a_size_that_is_too_large_is_explained() {
         return;
     }
     let figure = || Box::new(Block { place: Rect::from_ltrb(100.0, 100.0, 400.0, 400.0), until: 9.0 });
-    let error = Stage::new(Place::Hall, figure(), 1.0, size(40_000, 400), Wish::default()).err().expect("no chip can do this").to_string();
-    assert_eq!(error, "The graphics chip of this Mac cannot make pictures of 40000 x 400. Choose a smaller size.");
+    let error = Stage::new(Place::Hall, figure(), 1.0, size(40_000, 400), Wish::default()).err().expect("no chip can do this");
+    assert_eq!(error.to_string(), "The graphics chip of this Mac cannot make pictures of 40000 x 400. Choose a smaller size.");
+    assert_eq!(error.chain().count(), 2, "and the graphics chip says why: {error:?}");
     // A figure much larger than the frame is not drawn larger than anyone can see.
     let square = size(3840, 3840);
     let stage = Stage::new(Place::Hall, figure(), 1.0, square, Wish { size: 4.0, x: None, y: None }).unwrap();
@@ -374,7 +379,7 @@ fn a_scene_can_be_left_at_any_moment() {
         assert_eq!((picture.number, picture.size), ((t * 60.0) as usize, size));
         // Drawn between others, at another size, it is still the picture of its moment.
         let alone = stage.picture(t, size);
-        assert!(picture.pixels.iter().zip(alone.chunks_exact(4)).all(|(a, b)| a.to_le_bytes() == b), "{t} s");
+        assert!(picture.pixels == alone, "{t} s");
     };
     let small = fitting((300, 200), APPROVED);
     let left = Painter::run(&stage, 60.0, APPROVED, |painter| {

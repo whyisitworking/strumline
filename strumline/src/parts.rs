@@ -1,10 +1,11 @@
 //! The folder of kept pieces, and joining them into one video.
-use crate::audio::{file_url, start};
+use crate::audio::{Leftover, complaints, file_url, start};
+use crate::timing::hash;
 use crate::video::SOUND_RATE;
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
-use std::fs::File;
-use std::io::{self, BufWriter, ErrorKind, Read, Write};
+use std::fs::{File, TryLockError};
+use std::io::{self, BufWriter, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -20,15 +21,6 @@ impl Drop for Parts {
     fn drop(&mut self) {
         // Said outright: a program being started elsewhere can hold the file open a moment longer.
         let _ = self.lock_file.unlock();
-    }
-}
-
-/// A file that must not stay behind, whatever happens.
-struct Leftover(PathBuf);
-
-impl Drop for Leftover {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
     }
 }
 
@@ -54,8 +46,9 @@ impl Parts {
         let said = || format!("Could not use {}", folder.display());
         std::fs::create_dir_all(folder).with_context(said)?;
         let lock = File::options().write(true).create(true).truncate(false).open(folder.join("lock")).with_context(said)?;
-        if lock.try_lock().is_err() {
-            bail!("{} is being used by another strumline", folder.display());
+        match lock.try_lock() {
+            Err(TryLockError::WouldBlock) => bail!("{} is being used by another strumline", folder.display()),
+            locked => locked.map_err(io::Error::from).with_context(said)?,
         }
         let parts = Parts { folder: folder.to_owned(), lock_file: lock };
         // With the lock held, a piece still being made was left by a stopped run.
@@ -108,13 +101,8 @@ impl Parts {
         Ok(())
     }
 
-    /// Joins pieces into `out` with sound written by `sound`, without encoding the pictures again.
-    pub fn join(&self, keys: &[String], out: &Path, sound: impl FnOnce(&mut dyn Write) -> Result<()>) -> Result<()> {
-        self.join_as(false, keys, out, sound)
-    }
-
-    /// The same for pieces that are all HDR, or all not.
-    pub fn join_as(&self, hdr: bool, keys: &[String], out: &Path, sound: impl FnOnce(&mut dyn Write) -> Result<()>) -> Result<()> {
+    /// Joins pieces, which are all HDR or all not, into `out` with sound written by `sound`. The pictures are not encoded again.
+    pub fn join(&self, hdr: bool, keys: &[String], out: &Path, sound: impl FnOnce(&mut dyn Write) -> Result<()>) -> Result<()> {
         let said = || format!("Could not write {}", out.display());
         let list = Leftover(self.folder.join("join.txt"));
         let lines: String = keys.iter().map(|k| format!("file {k}.mp4\n")).collect();
@@ -142,13 +130,9 @@ impl Parts {
                 .stderr(Stdio::piped()),
         )?;
         let mut pipe = Pipe { to: BufWriter::new(child.stdin.take().expect("stdin was piped")), broken: false };
-        let mut errors = child.stderr.take().expect("stderr was piped");
+        let errors = child.stderr.take().expect("stderr was piped");
         std::thread::scope(|scope| {
-            let listener = scope.spawn(move || {
-                let mut why = vec![];
-                let _ = errors.read_to_end(&mut why);
-                String::from_utf8_lossy(&why).trim().to_owned()
-            });
+            let listener = scope.spawn(|| complaints(errors));
             let sent = sound(&mut pipe).and_then(|()| Ok(pipe.flush()?));
             // When the sound itself failed, ffmpeg must not finish a video with what it has.
             if sent.is_err() && !pipe.broken {
@@ -169,9 +153,7 @@ impl Parts {
 
 /// A name for everything that decides what a piece looks like: 16 hex digits.
 pub fn key(recipe: &impl Serialize) -> Result<String> {
-    // FNV-1a, as for the fingerprint of a song.
-    let hash = serde_json::to_vec(recipe)?.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x100_0000_01b3));
-    Ok(format!("{hash:016x}"))
+    Ok(hash(&serde_json::to_vec(recipe)?))
 }
 
 /// Free space on the disk that holds `folder`, in bytes.
