@@ -1,4 +1,8 @@
+use skia_safe::{Canvas, Color, Color4f, Paint, Rect};
+use strumline::draw::Scene;
 use strumline::stage::gpu::Gpu;
+use strumline::stage::layout::Page;
+use strumline::stage::survey::{Survey, gain};
 use strumline::video::Size;
 
 /// Every test here needs it. Some test machines have none.
@@ -55,4 +59,70 @@ fn many_threads_get_their_own_pictures() {
             });
         }
     });
+}
+
+/// A white rectangle on black, in the units of the figures, until a moment.
+struct Block {
+    place: Rect,
+    until: f64,
+}
+
+impl Scene for Block {
+    fn draw(&self, canvas: &Canvas, t: f64) {
+        canvas.clear(Color::BLACK);
+        if t < self.until - 1e-6 {
+            canvas.draw_rect(self.place, &Paint::new(Color4f::new(1.0, 1.0, 1.0, 1.0), None));
+        }
+    }
+}
+
+const HALL: [f64; 4] = [752.0, 39.775, 416.0, 739.556];
+
+fn survey(figure: &dyn Scene, end: f64, fps: u32) -> Survey {
+    let page = Page { x: HALL[0], y: HALL[1], width: HALL[2] };
+    Survey::of(figure, end, fps, &page, Some(HALL))
+}
+
+#[test]
+fn light_comes_from_where_the_figure_is() {
+    // The page has 5 patches across, each 108 wide, and 8 down, each 120 high.
+    let block = Block { place: Rect::from_ltrb(10.0, 10.0, 98.0, 110.0), until: 9.0 };
+    let survey = survey(&block, 1.0, 30);
+    let share = 88.0 * 100.0 / (108.0 * 120.0);
+    for (patch, colour) in survey.colours(0.5).iter().enumerate() {
+        for c in colour {
+            assert!((c - if patch == 0 { share } else { 0.0 }).abs() < 0.002, "patch {patch}: {colour:?}");
+        }
+    }
+    assert!(survey.bright[0][0] > 0.6 && survey.bright[1..].iter().all(|c| c[0] < 0.01), "{:?}", survey.bright);
+    assert_eq!((survey.sides, survey.ends), (0.0, 0.0));
+}
+
+#[test]
+fn light_at_the_edges_is_noticed() {
+    let whole_side = Block { place: Rect::from_ltrb(0.0, 0.0, 50.0, 960.0), until: 9.0 };
+    let survey = survey(&whole_side, 0.5, 30);
+    assert!((survey.sides - 1.0).abs() < 0.01, "{}", survey.sides);
+    assert!((survey.ends - 50.0 / 540.0).abs() < 0.01, "{}", survey.ends);
+}
+
+#[test]
+fn light_fades_the_same_at_30_and_60() {
+    let block = Block { place: Rect::from_ltrb(0.0, 0.0, 540.0, 960.0), until: 1.0 };
+    // How much of the light at 1.1 s is left at 1.2 s. A frame takes longer at 30, so the fading starts a little earlier.
+    let left = |fps| {
+        let survey = survey(&block, 2.0, fps);
+        survey.colours(1.2)[20][0] / survey.colours(1.1)[20][0]
+    };
+    let [slow, fast] = [left(30), left(60)];
+    assert!(slow > 0.1 && slow < 0.3 && (slow / fast - 1.0).abs() <= 0.02, "{slow} {fast}");
+}
+
+#[test]
+fn a_dark_figure_gives_no_light() {
+    let survey = survey(&Block { place: Rect::default(), until: 0.0 }, 1.0, 60);
+    assert_eq!(survey.colours(0.5), [[0.0; 3]; 40]);
+    assert_eq!(survey.bright, [[0.0; 3]; 40]);
+    assert_eq!(gain(0.12, 0.0), 0.0);
+    assert!((gain(0.12, 0.5) - 0.24).abs() < 1e-6);
 }

@@ -1,0 +1,176 @@
+//! The pass before drawing. It draws the figure small for every moment, to know what depends on more than one of them:
+//! the light the figure gives, which fades slowly, how bright the scene has to be, and whether light touches the edges.
+use super::layout::Page;
+use crate::draw::Scene;
+use crate::video::{DRAFT, Size, picture, workers};
+
+/// The light patches of a figure.
+pub const ACROSS: usize = 5;
+pub const DOWN: usize = 8;
+pub const PATCHES: usize = ACROSS * DOWN;
+/// Red, green and blue for each patch, row by row.
+pub type Colours = [[f32; 3]; PATCHES];
+
+/// How much light stays from one thirtieth of a second to the next.
+const STAYS: f64 = 0.55;
+/// The brightness is measured on pictures this many times smaller.
+const SMALLER: usize = 5;
+
+pub struct Survey {
+    fps: u32,
+    colours: Vec<Colours>,
+    /// How bright each patch is in the brighter moments: a fifth of the time it is brighter.
+    pub bright: Colours,
+    /// How much light touches the left and right edges of the page at most, from 0 to 1.
+    pub sides: f32,
+    /// The same for the top and bottom.
+    pub ends: f32,
+}
+
+/// What one moment tells.
+struct Moment {
+    colours: Colours,
+    small: Colours,
+    sides: f32,
+    ends: f32,
+}
+
+impl Survey {
+    /// `page` and `plane`, the plane that lit the pictures of the scene, are both in units. Scenes that are drawn have no plane.
+    pub fn of(figure: &dyn Scene, end: f64, fps: u32, page: &Page, plane: Option<[f64; 4]>) -> Survey {
+        let frames = ((end * fps as f64).ceil() as usize).max(1);
+        let (width, height) = (DRAFT.width as usize, DRAFT.height as usize);
+        let large = plane.map(|p| Patches::new(width, height, page, p));
+        let small = plane.map(|p| Patches::new(width / SMALLER, height / SMALLER, page, p));
+        let linear: [f32; 256] = std::array::from_fn(|v| (v as f32 / 255.0).powf(2.2));
+        let look = |i: usize| {
+            let pixels = picture(figure, i as f64 / fps as f64, Size { fps, ..DRAFT });
+            let less = shrink(&pixels, width, height);
+            let (w, h) = (width / SMALLER, height / SMALLER);
+            let light = |x: usize, y: usize| less[(y * w + x) * 4..][..3].iter().map(|v| linear[*v as usize]).fold(0.0, f32::max);
+            let column = |x: usize| (0..h).map(|y| light(x, y)).sum::<f32>() / h as f32;
+            let row = |y: usize| (0..w).map(|x| light(x, y)).sum::<f32>() / w as f32;
+            Moment {
+                colours: large.as_ref().map_or([[0.0; 3]; PATCHES], |p| p.colours(&pixels, &linear)),
+                small: small.as_ref().map_or([[0.0; 3]; PATCHES], |p| p.colours(&less, &linear)),
+                sides: column(0).max(column(w - 1)),
+                ends: row(0).max(row(h - 1)),
+            }
+        };
+        let threads = workers();
+        let lanes: Vec<Vec<Moment>> = std::thread::scope(|scope| {
+            let look = &look;
+            let lanes: Vec<_> = (0..threads).map(|n| scope.spawn(move || (n..frames).step_by(threads).map(look).collect())).collect();
+            lanes.into_iter().map(|lane| lane.join().expect("the figure could not be drawn")).collect()
+        });
+        let moments: Vec<&Moment> = (0..frames).map(|i| &lanes[i % threads][i / threads]).collect();
+
+        let stays = STAYS.powf(30.0 / fps as f64) as f32;
+        let mut now = moments[0].colours;
+        let colours = moments.iter().map(|moment| {
+            for (old, new) in now.as_flattened_mut().iter_mut().zip(moment.colours.as_flattened()) {
+                *old = stays * *old + (1.0 - stays) * new;
+            }
+            now
+        });
+        Survey {
+            fps,
+            colours: colours.collect(),
+            bright: std::array::from_fn(|p| std::array::from_fn(|c| percentile(moments.iter().map(|m| m.small[p][c]).collect(), 0.8))),
+            sides: moments.iter().map(|m| m.sides).fold(0.0, f32::max),
+            ends: moments.iter().map(|m| m.ends).fold(0.0, f32::max),
+        }
+    }
+
+    /// The light of the figure at a moment, faded.
+    pub fn colours(&self, t: f64) -> Colours {
+        self.colours[((t * self.fps as f64).round() as usize).min(self.colours.len() - 1)]
+    }
+}
+
+/// How much the light pictures are multiplied with, so that the brighter parts of the scene reach `light`.
+/// `top` is how bright those parts are without it.
+pub fn gain(light: f32, top: f32) -> f32 {
+    if top > 1e-7 { light / top } else { 0.0 }
+}
+
+/// The value that `part` of the values are below.
+pub fn percentile(mut values: Vec<f32>, part: f64) -> f32 {
+    values.sort_unstable_by(f32::total_cmp);
+    let at = part * (values.len() - 1) as f64;
+    let (low, high) = (values[at as usize], values[at.ceil() as usize]);
+    low + (high - low) * at.fract() as f32
+}
+
+/// The same picture, each pixel the average of a square of them.
+fn shrink(pixels: &[u8], width: usize, height: usize) -> Vec<u8> {
+    let (w, h) = (width / SMALLER, height / SMALLER);
+    let mut sums = vec![0u32; w * h * 4];
+    for (y, row) in pixels.chunks_exact(width * 4).enumerate() {
+        let sums = &mut sums[y / SMALLER * w * 4..][..w * 4];
+        for (square, sum) in row.chunks_exact(SMALLER * 4).zip(sums.chunks_exact_mut(4)) {
+            for pixel in square.chunks_exact(4) {
+                for c in 0..3 {
+                    sum[c] += pixel[c] as u32;
+                }
+            }
+        }
+    }
+    let count = (SMALLER * SMALLER) as u32;
+    sums.iter().map(|s| ((s + count / 2) / count) as u8).collect()
+}
+
+/// How much each pixel of a picture on the page lights each patch.
+struct Patches {
+    width: usize,
+    columns: Vec<Vec<(usize, f32)>>,
+    rows: Vec<Vec<(usize, f32)>>,
+}
+
+impl Patches {
+    fn new(width: usize, height: usize, page: &Page, plane: [f64; 4]) -> Patches {
+        let columns = shares(width, page.x, page.width, plane[0], plane[2], ACROSS);
+        Patches { width, columns, rows: shares(height, page.y, page.height(), plane[1], plane[3], DOWN) }
+    }
+
+    fn colours(&self, pixels: &[u8], linear: &[f32; 256]) -> Colours {
+        let mut colours = [[0.0; 3]; PATCHES];
+        for (y, row) in pixels.chunks_exact(self.width * 4).enumerate() {
+            if row.chunks_exact(4).all(|p| p[..3] == [0; 3]) {
+                continue;
+            }
+            for (across, column) in self.columns.iter().enumerate() {
+                let mut sum = [0.0f32; 3];
+                for &(x, share) in column {
+                    for c in 0..3 {
+                        sum[c] += share * linear[row[x * 4 + 2 - c] as usize];
+                    }
+                }
+                for (down, rows) in self.rows.iter().enumerate() {
+                    // Each patch has a short run of rows.
+                    if let Some(&(first, _)) = rows.first()
+                        && let Some(&(_, share)) = y.checked_sub(first).and_then(|i| rows.get(i))
+                    {
+                        for c in 0..3 {
+                            colours[down * ACROSS + across][c] += share * sum[c];
+                        }
+                    }
+                }
+            }
+        }
+        colours
+    }
+}
+
+/// For each of `patches` along one direction, the pixels in it and how much of the patch each covers. `n` pixels stand on
+/// `size` units from `start`, the patches on `length` units from `first`. Light beside the patches goes to the nearest one.
+fn shares(n: usize, start: f64, size: f64, first: f64, length: f64, patches: usize) -> Vec<Vec<(usize, f32)>> {
+    let edge = |i: usize| (start + size * i as f64 / n as f64 - first) / length * patches as f64;
+    let patch = |p: usize| {
+        let low = if p == 0 { -1e9 } else { p as f64 };
+        let high = if p == patches - 1 { 1e9 } else { (p + 1) as f64 };
+        let share = |i: usize| (i, (edge(i + 1).min(high) - edge(i).max(low)) as f32);
+        (0..n).map(share).filter(|s| s.1 > 0.0).collect()
+    };
+    (0..patches).map(patch).collect()
+}
