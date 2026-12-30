@@ -270,7 +270,7 @@ impl<S: Fn(u32) -> Result<Vec<f32>>> ApplicationHandler for Show<'_, S> {
         }
         // Only new pictures go to the screen: others would queue up and make the next ones late.
         if let (Some((_, screen)), Some(picture)) = (&mut self.open, self.painter.show(heard(&self.player))) {
-            screen.show(bytemuck::cast_slice(&picture.pixels), picture.size);
+            screen.show(&picture.pixels, picture.size);
         }
         // Twice as often as there are pictures: the pause between looks is always a little too long.
         events.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_secs(1) / 120));

@@ -36,11 +36,13 @@ fn a_shader_fills_a_picture() {
     // Rows of 1082 pixels do not fit the steps of 256 bytes that graphics chips like.
     for (width, height) in [(1920, 1080), (1082, 1922), (3840, 2160)] {
         let size = size(width, height);
-        let picture = gpu.frame(size, |frame| {
-            let all = frame.texture(width as u32, height as u32);
-            frame.run(&fill, &[1.0f32, 0.5, 0.0, 1.0], &[], &all);
-            frame.show(&all);
-        });
+        let picture = gpu
+            .frame(size, false, |frame| {
+                let all = frame.texture(width as u32, height as u32);
+                frame.run(&fill, &[1.0f32, 0.5, 0.0, 1.0], &[], &all);
+                frame.show(&all);
+            })
+            .unwrap();
         assert_eq!(picture.len(), (width * height * 4) as usize);
         assert!(picture.chunks_exact(4).all(|p| p[..3] == [0, 128, 255]), "{width} x {height}");
     }
@@ -56,11 +58,13 @@ fn many_threads_get_their_own_pictures() {
             scope.spawn(move || {
                 for number in 0..20u8 {
                     let grey = thread * 20 + number;
-                    let picture = gpu.frame(size(640, 360), |frame| {
-                        let all = frame.texture(640, 360);
-                        frame.run(fill, &[grey as f32 / 255.0; 4], &[], &all);
-                        frame.show(&all);
-                    });
+                    let picture = gpu
+                        .frame(size(640, 360), false, |frame| {
+                            let all = frame.texture(640, 360);
+                            frame.run(fill, &[grey as f32 / 255.0; 4], &[], &all);
+                            frame.show(&all);
+                        })
+                        .unwrap();
                     assert!(picture.chunks_exact(4).all(|p| p[..3] == [grey; 3]), "thread {thread}, picture {number}");
                 }
             });
@@ -87,7 +91,7 @@ const HALL: [f64; 4] = [752.0, 39.775, 416.0, 739.556];
 
 fn survey(figure: &dyn Scene, end: f64) -> Survey {
     let page = Page { x: HALL[0], y: HALL[1], width: HALL[2] };
-    Survey::of(figure, end, &page, Some(HALL))
+    Survey::around(figure, end, 0.0, &page, Some(HALL))
 }
 
 #[test]
@@ -375,7 +379,7 @@ fn a_scene_can_be_left_at_any_moment() {
         assert_eq!((picture.number, picture.size), ((t * 60.0) as usize, size));
         // Drawn between others, at another size, it is still the picture of its moment.
         let alone = stage.picture(t, size);
-        assert!(picture.pixels.iter().zip(alone.chunks_exact(4)).all(|(a, b)| a.to_le_bytes() == b), "{t} s");
+        assert!(picture.pixels == alone, "{t} s");
     };
     let small = fitting((300, 200), APPROVED);
     let left = Painter::run(&stage, 60.0, APPROVED, |painter| {

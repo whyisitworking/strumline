@@ -12,7 +12,7 @@ const ALIKE: f64 = 40.0;
 
 /// A figure for each song. Given ones stay. `strums` says how many each song has.
 pub fn visuals(given: &[Option<&str>], strums: &[usize]) -> Vec<String> {
-    let chosen = |i: usize| given.get(i).copied().flatten().filter(|v| *v != "auto");
+    let chosen = |i: usize| given.get(i).copied().flatten();
     let mut picked = Vec::<String>::with_capacity(given.len());
     for i in 0..given.len() {
         let next = chosen(i + 1);
@@ -33,7 +33,7 @@ pub fn visuals(given: &[Option<&str>], strums: &[usize]) -> Vec<String> {
 
 /// A palette for each song. Given colours stay. `visuals` are the figures of the same songs.
 pub fn colours(given: &[Option<&str>], visuals: &[String]) -> Vec<String> {
-    let chosen = |i: usize| given.get(i).copied().flatten().filter(|c| *c != "auto");
+    let chosen = |i: usize| given.get(i).copied().flatten();
     let mut picked = Vec::<String>::with_capacity(given.len());
     for i in 0..given.len() {
         let colour = match (chosen(i), picked.last()) {

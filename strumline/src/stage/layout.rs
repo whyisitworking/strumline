@@ -28,6 +28,7 @@ pub struct Window {
 }
 
 /// What the user wants to be different.
+#[derive(Clone, Copy)]
 pub struct Wish {
     /// 1 is the scene's own size.
     pub size: f64,

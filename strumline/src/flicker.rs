@@ -45,7 +45,7 @@ pub fn squares(picture: &[u8], size: Size) -> Vec<f32> {
     sums.iter().enumerate().map(light).collect()
 }
 
-/// Hears every picture of a video, in order.
+/// Looks at every picture of a video, in order.
 pub struct Watch {
     fps: usize,
     seen: usize,

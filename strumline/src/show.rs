@@ -33,7 +33,7 @@ impl Film for OnBlack<'_> {
     fn picture(&self, t: f64, size: Size) -> Vec<u8> {
         let mut figures = seen(self.timeline, &self.figures, t);
         let Some((figure, mut under, inside)) = figures.next() else {
-            return picture(&Dark, t, size);
+            return [0, 0, 0, 255].repeat(size.width as usize * size.height as usize);
         };
         let mut sum = picture(figure, inside, size);
         for (figure, over, inside) in figures {
@@ -76,14 +76,6 @@ impl Film for InScene<'_> {
 
     fn has_grain(&self) -> bool {
         true
-    }
-}
-
-struct Dark;
-
-impl Scene for Dark {
-    fn draw(&self, canvas: &skia_safe::Canvas, _: f64) {
-        crate::draw::darkness(canvas);
     }
 }
 

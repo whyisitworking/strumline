@@ -524,7 +524,7 @@ fn render(asked: Asked, plan: Plan, mut kept: Kept) -> Result<()> {
     let finished = draw_missing(&asked, &plan, &parts, &missing).and_then(|()| {
         println!("Joining");
         parts
-            .join_as(asked.hdr, &keys, &video, |pipe| write_sound(&asked, &plan.timeline, pipe))
+            .join(asked.hdr, &keys, &video, |pipe| write_sound(&asked, &plan.timeline, pipe))
             .with_context(|| format!("If a piece is damaged, delete {} and run again", folder.display()))
     });
     if finished.is_err() && stopped() {

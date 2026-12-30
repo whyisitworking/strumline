@@ -78,7 +78,7 @@ fn long() -> &'static Path {
             .collect();
         let keys = pieces(&parts, &sources);
         let out = folder.join("joined.mp4");
-        parts.join(&keys, &out, quiet(ALL)).unwrap();
+        parts.join(false, &keys, &out, quiet(ALL)).unwrap();
         out
     })
 }
@@ -142,7 +142,7 @@ fn sound_and_picture_stay_together() {
     let keys = pieces(&parts, &sources);
     let out = folder.join("joined.mp4");
     parts
-        .join(&keys, &out, |pipe| {
+        .join(false, &keys, &out, |pipe| {
             // A beep for as long as each white picture, written a frame at a time.
             for frame in 0..first {
                 for i in 0..800 {
@@ -285,12 +285,12 @@ fn a_failed_join_says_why_and_leaves_nothing() {
     for keys in [[&damaged, &good, &good], [&good, &damaged, &good], [&good, &good, &damaged]] {
         for frames in [180, 3600] {
             let keys = keys.map(String::clone);
-            let why = format!("{:#}", parts.join(&keys, &out, quiet(frames)).expect_err("a damaged piece was joined"));
+            let why = format!("{:#}", parts.join(false, &keys, &out, quiet(frames)).expect_err("a damaged piece was joined"));
             assert!(why.contains("ffmpeg"), "{why}");
             untouched(&why);
         }
     }
-    let why = parts.join(std::slice::from_ref(&good), &out, |pipe| {
+    let why = parts.join(false, std::slice::from_ref(&good), &out, |pipe| {
         pipe.write_all(&[0; 8000])?;
         anyhow::bail!("the song is gone")
     });
@@ -306,7 +306,7 @@ fn odd_folder_names_work() {
     let parts = Parts::open(&folder.join("c: d.parts")).unwrap();
     let keys = pieces(&parts, &[testsrc(0, 30), testsrc(30, 30)]);
     let out = folder.join("e: f.mp4");
-    parts.join(&keys, &out, quiet(60)).unwrap();
+    parts.join(false, &keys, &out, quiet(60)).unwrap();
     assert_eq!(probe(&out, "packet=pts").lines().count(), 60);
     assert!(free(&folder).unwrap() > 1_000_000);
 }

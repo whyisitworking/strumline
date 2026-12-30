@@ -33,8 +33,9 @@ impl Scene for Numbers {
 const QUICK: Numbers = Numbers(Duration::ZERO);
 
 fn right(p: &Picture) {
-    assert_eq!(p.pixels.len(), (p.size.width * p.size.height) as usize);
-    assert!(p.pixels.iter().all(|c| c & 0xff_ffff == p.number as u32), "picture {} shows {:x}", p.number, p.pixels[0]);
+    assert_eq!(p.pixels.len(), (p.size.width * p.size.height * 4) as usize);
+    let colour = (p.number as u32).to_le_bytes();
+    assert!(p.pixels.chunks_exact(4).all(|c| c[..3] == colour[..3]), "picture {} shows {:x?}", p.number, &p.pixels[..4]);
 }
 
 /// Asks for the moment `from` plus the time that passes, and gives what came with when it was asked for.

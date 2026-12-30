@@ -128,7 +128,7 @@ fn the_margin_only_adds_faded_colours_before_and_after() {
     let page = Page { x: 752.0, y: 39.775, width: 416.0 };
     let plane = Some([752.0, 39.775, 416.0, 739.556]);
     let block = Block { from: -0.5, until: 2.5, ..Block::new(0.0, 0.0, 540.0, 960.0) };
-    let short = Survey::of(&block, 2.0, &page, plane);
+    let short = Survey::around(&block, 2.0, 0.0, &page, plane);
     let long = Survey::around(&block, 2.0, 1.0, &page, plane);
     for t in [0.0, 0.01, 0.5, 1.234, 59.0 / 30.0] {
         assert_eq!(short.colours(t), long.colours(t), "at {t} s");

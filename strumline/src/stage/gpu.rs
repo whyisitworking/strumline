@@ -115,12 +115,8 @@ impl Gpu {
     }
 
     /// Makes one picture: `body` runs the shaders and says what to show. Many threads can do this at once.
-    pub fn frame(&self, size: Size, body: impl FnOnce(&mut Frame)) -> Vec<u8> {
-        self.try_frame(size, false, body).expect("the graphics chip stopped")
-    }
-
-    /// The same, or why the picture could not be read back. A `bright` one has light brighter than white, in 16-bit floats.
-    pub fn try_frame(&self, size: Size, bright: bool, body: impl FnOnce(&mut Frame)) -> Result<Vec<u8>> {
+    /// A `bright` one has light brighter than white, in 16-bit floats.
+    pub fn frame(&self, size: Size, bright: bool, body: impl FnOnce(&mut Frame)) -> Result<Vec<u8>> {
         let desk = self.spare.lock().unwrap().pop().unwrap_or_default();
         let length = size.width as u64 * size.height as u64 * if bright { 8 } else { 4 };
         let result = desk.result.filter(|r| r[0].size() == length).unwrap_or_else(|| {

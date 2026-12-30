@@ -100,13 +100,8 @@ impl Parts {
         Ok(())
     }
 
-    /// Joins pieces into `out` with sound written by `sound`, without encoding the pictures again.
-    pub fn join(&self, keys: &[String], out: &Path, sound: impl FnOnce(&mut dyn Write) -> Result<()>) -> Result<()> {
-        self.join_as(false, keys, out, sound)
-    }
-
-    /// The same for pieces that are all HDR, or all not.
-    pub fn join_as(&self, hdr: bool, keys: &[String], out: &Path, sound: impl FnOnce(&mut dyn Write) -> Result<()>) -> Result<()> {
+    /// Joins pieces, which are all HDR or all not, into `out` with sound written by `sound`. The pictures are not encoded again.
+    pub fn join(&self, hdr: bool, keys: &[String], out: &Path, sound: impl FnOnce(&mut dyn Write) -> Result<()>) -> Result<()> {
         let said = || format!("Could not write {}", out.display());
         let list = Leftover(self.folder.join("join.txt"));
         let lines: String = keys.iter().map(|k| format!("file {k}.mp4\n")).collect();

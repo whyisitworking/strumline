@@ -257,6 +257,10 @@ fn a_stopped_scene_leaves_nothing() {
             }
             self.0.picture(t, size)
         }
+
+        fn light(&self, t: f64, size: Size) -> Vec<u16> {
+            self.0.light(t, size)
+        }
     }
     let dir = folder("stopped-scene");
     let out = dir.join("video.mp4");
