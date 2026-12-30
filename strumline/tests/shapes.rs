@@ -1,6 +1,6 @@
 //! Figures on black in a frame of any shape.
 mod common;
-use common::{approved, approved_on};
+use common::{approved, approved_on, same_as};
 use strumline::draw::Page;
 use strumline::video::{DRAFT, Size, picture};
 
@@ -92,4 +92,16 @@ fn one_line_fills_a_wide_frame_and_ends_inside_it() {
     for part in [[0, 0, 960, 20], [0, 520, 960, 20], [0, 0, 200, 540], [760, 0, 200, 540]] {
         assert!(!lit(&last, wide, part), "the ending is cut: {part:?}");
     }
+}
+
+/// Pictures of the look that the user approved on 30 December 2026.
+#[test]
+fn wide_and_square_figures_look_as_approved() {
+    std::thread::scope(|scope| {
+        for name in FIGURES {
+            for (shape, size, moments) in [("wide", size(960, 540), &["45", "110", "178.5"][..]), ("square", size(540, 540), &["110"])] {
+                scope.spawn(move || same_as(&*approved_on(name, Page::of(size)), &format!("shapes/{name}-{shape}"), moments, size, 0));
+            }
+        }
+    });
 }

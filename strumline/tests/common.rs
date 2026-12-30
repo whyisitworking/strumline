@@ -12,7 +12,7 @@ use strumline::spectrum::frame_rate;
 use strumline::strums::Strum;
 use strumline::timing::Timing;
 use strumline::unfurl::Unfurl;
-use strumline::video::{DRAFT, picture};
+use strumline::video::{DRAFT, Size, picture};
 pub const RATE: f64 = 22_050.0;
 
 /// A fresh folder that belongs to one test.
@@ -83,33 +83,40 @@ pub fn timing(strums: Vec<Strum>, end: f64) -> Timing {
     }
 }
 
-pub fn save_png(pixels: &[u8], file: &std::path::Path) {
-    let info = ImageInfo::new((DRAFT.width, DRAFT.height), ColorType::BGRA8888, AlphaType::Premul, None);
-    let image = images::raster_from_data(&info, Data::new_copy(pixels), DRAFT.width as usize * 4).unwrap();
+pub fn save_png(pixels: &[u8], size: Size, file: &std::path::Path) {
+    let info = ImageInfo::new((size.width, size.height), ColorType::BGRA8888, AlphaType::Premul, None);
+    let image = images::raster_from_data(&info, Data::new_copy(pixels), size.width as usize * 4).unwrap();
     std::fs::write(file, image.encode(None, EncodedImageFormat::PNG, None).unwrap().as_bytes()).unwrap();
 }
 
 /// Compares eight moments with pictures of the approved look, which this tool drew itself from the same timings on 30 December 2026.
 /// `changed` little squares, of 4608, may differ where a visual was improved on purpose.
 pub fn same_as_sketch(scene: &dyn Scene, name: &str, changed: usize) {
-    let dir = folder(name);
-    let info = ImageInfo::new((DRAFT.width, DRAFT.height), ColorType::BGRA8888, AlphaType::Premul, None);
+    same_as(scene, &format!("sketches/{name}"), &["3", "20", "45", "80", "110", "150", "168", "178.5"], DRAFT, changed);
+}
+
+/// Compares moments with the pictures `tests/<name>-<moment>.png`. What it draws itself is saved in the test folder.
+pub fn same_as(scene: &dyn Scene, name: &str, moments: &[&str], size: Size, changed: usize) {
+    let dir = folder(&name.replace('/', "-"));
+    let (w, h) = (size.width as usize, size.height as usize);
+    let info = ImageInfo::new((size.width, size.height), ColorType::BGRA8888, AlphaType::Premul, None);
     let (mut worst, mut squares) = (0.0f64, 0);
-    for t in ["3", "20", "45", "80", "110", "150", "168", "178.5"] {
-        let ours = picture(scene, t.parse().unwrap(), DRAFT);
-        save_png(&ours, &dir.join(format!("{t}.png")));
-        let file = format!("{}/tests/sketches/{name}-{t}.png", env!("CARGO_MANIFEST_DIR"));
+    for t in moments {
+        let ours = picture(scene, t.parse().unwrap(), size);
+        save_png(&ours, size, &dir.join(format!("{t}.png")));
+        let file = format!("{}/tests/{name}-{t}.png", env!("CARGO_MANIFEST_DIR"));
         let image = Image::from_encoded(Data::new_copy(&std::fs::read(file).unwrap())).unwrap();
         let mut theirs = vec![0; ours.len()];
-        assert!(image.read_pixels(&info, &mut theirs, DRAFT.width as usize * 4, (0, 0), CachingHint::Disallow));
+        assert_eq!((image.width(), image.height()), (size.width, size.height), "{name}");
+        assert!(image.read_pixels(&info, &mut theirs, w * 4, (0, 0), CachingHint::Disallow));
         let sum: f64 = ours.iter().zip(&theirs).map(|(a, b)| a.abs_diff(*b) as f64).sum();
         let difference = sum / (ours.len() * 3 / 4) as f64;
-        println!("sketch {name} at {t} s: difference {difference:.4}");
+        println!("{name} at {t} s: difference {difference:.4}");
         worst = worst.max(difference);
         // Small things such as a ring or a glow vanish in the average, so every little square has to match too.
-        for y in (0..960).step_by(30) {
-            for x in (0..540).step_by(30) {
-                let at = |r: usize, c: usize| ((y + r) * 540 + x + c) * 4;
+        for y in (0..h).step_by(30) {
+            for x in (0..w).step_by(30) {
+                let at = |r: usize, c: usize| ((y + r) * w + x + c) * 4;
                 let sum: i32 = (0..30)
                     .flat_map(|r| (0..30).map(move |c| (r, c)))
                     .map(|(r, c)| (0..3).map(|n| (ours[at(r, c) + n] as i32 - theirs[at(r, c) + n] as i32).abs()).sum::<i32>())
@@ -118,7 +125,7 @@ pub fn same_as_sketch(scene: &dyn Scene, name: &str, changed: usize) {
             }
         }
     }
-    println!("sketch {name}: {squares} small squares differ");
+    println!("{name}: {squares} small squares differ");
     assert!(worst < 0.25 && squares <= changed, "{worst} {squares}");
 }
 
