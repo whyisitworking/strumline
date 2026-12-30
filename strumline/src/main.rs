@@ -2,6 +2,7 @@ use anyhow::{Result, anyhow, bail, ensure};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::ffi::OsString;
 use std::io::Write;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use strumline::audio::{Part, decode, encode_m4a, fade_cuts, parse_time};
 use strumline::circles::Circles;
@@ -11,7 +12,9 @@ use strumline::draw::Scene;
 use strumline::fern::Fern;
 use strumline::film::Film;
 use strumline::flicker::LIMIT;
-use strumline::language::{Colour, Group, Item, PLACING, SETTINGS, WHOLE, arrange, colour, command, fps, item, nearest, number, scene};
+use strumline::language::{
+    Colour, Group, Item, PLACING, SETTINGS, WHOLE, arrange, colour, command, fps, item, nearest, number, part, part_value, scene,
+};
 use strumline::look::Look;
 use strumline::loudness;
 use strumline::one_line::OneLine;
@@ -23,13 +26,16 @@ use strumline::timing::{Timing, beside, clock, listen};
 use strumline::unfurl::Unfurl;
 use strumline::video::{DRAFT, FULL, SCENE, SOUND_RATE, Size, save, save_still};
 
+mod several;
+
 /// Glowing lines that follow the strums of a song.
 #[derive(Parser)]
 #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
-    /// The song, then its settings: visual=ring, colour=ember, scene=lake. All of them are listed in the README
+    /// The song, then its settings: visual=ring, colour=ember, scene=lake. All of them are listed in the README.
+    /// Several songs make one video, and a .playlist file is given alone
     #[arg(required = true, value_name = "SONG AND SETTINGS")]
     items: Vec<OsString>,
     /// What to draw. The same as the setting visual=
@@ -47,6 +53,12 @@ struct Cli {
     /// Turn all the colours round the colour wheel by this many degrees
     #[arg(long, value_name = "DEGREES", allow_negative_numbers = true)]
     colour: Option<i32>,
+    /// Replace the video that is already there. For a playlist, also start its file afresh if the command says otherwise
+    #[arg(long)]
+    force: bool,
+    /// Check everything and print what would be made, without drawing
+    #[arg(long, conflicts_with_all = ["preview", "still"])]
+    check: bool,
     #[command(flatten)]
     hearing: Hearing,
 }
@@ -66,14 +78,14 @@ impl Visual {
         self.to_possible_value().expect("no visual is hidden").get_name().to_owned()
     }
 
-    /// A value of the setting `visual`.
-    fn read(value: &str) -> Result<Visual> {
+    /// A value of the setting `visual`. `None` is `auto`.
+    fn read(value: &str) -> Result<Option<Visual>> {
         ensure!(!value.is_empty(), "visual= has no value. Write for example visual=ring");
         if value == "auto" {
-            return Ok(Visual::Ring);
+            return Ok(None);
         }
         if let Ok(visual) = Visual::from_str(value, false) {
-            return Ok(visual);
+            return Ok(Some(visual));
         }
         let names: Vec<String> = Visual::value_variants().iter().map(|v| v.name()).chain(["auto".into()]).collect();
         let known: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -87,14 +99,28 @@ impl Visual {
 /// What to draw of which song, and in which colours.
 struct Wish {
     song: PathBuf,
-    visual: Visual,
-    look: Look,
+    /// `None` is `auto`, or nothing said.
+    visual: Option<Visual>,
+    colour: Option<Colour>,
+    /// Degrees of --colour.
+    turn: i32,
     /// Where the figure is. Without a scene it is on black.
     place: Option<Place>,
     spot: layout::Wish,
+    part: Part,
+    strums: Option<PathBuf>,
+    /// Seconds of change into this song.
+    join: f64,
+}
+
+/// Everything that was asked for, checked.
+struct Asked {
+    songs: Vec<Wish>,
     size: Size,
-    /// The figure and every setting that changes the picture, for the name of the video.
-    label: String,
+    /// How the size is called in the name of the file.
+    shape: String,
+    /// Where to save the video. `None` is beside the song.
+    out: Option<PathBuf>,
 }
 
 /// Refuses a setting that does not exist or cannot be read.
@@ -104,7 +130,10 @@ fn check(name: &str, value: &str) -> Result<()> {
         "colour" => drop(colour(value)?),
         "scene" => drop(scene(value)?),
         "fps" => drop(fps(value)?),
-        "size" | "x" | "y" | "width" | "height" => drop(number(name, value)?),
+        "size" | "x" | "y" | "join" | "width" | "height" => drop(number(name, value)?),
+        "part" => drop(part(value)?),
+        // Files are looked for once it is known which settings count.
+        "strums" | "out" => {}
         _ => match nearest(name, &SETTINGS) {
             Some(near) => bail!("There is no setting called {name}. Did you mean {near}?"),
             None => bail!("There is no setting called {name}. There are {}.", SETTINGS.join(", ")),
@@ -157,7 +186,7 @@ fn shape(settings: &Group, scene: bool, draft: bool) -> Result<(Size, String)> {
 }
 
 /// Everything that can be wrong is found here, before listening to the song.
-fn understand(cli: &Cli) -> Result<Wish> {
+fn understand(cli: &Cli) -> Result<Asked> {
     for raw in &cli.items {
         if let Item::Setting(name, value) = item(raw)? {
             // The name of a file can begin like a setting.
@@ -169,62 +198,199 @@ fn understand(cli: &Cli) -> Result<Wish> {
             })?;
         }
     }
-    let (all, mut songs) = arrange(&cli.items)?;
+    let (all, songs) = arrange(&cli.items)?;
+    ask(all, songs, cli)
+}
+
+/// Every rule about settings, for any number of songs.
+fn ask(mut all: Group, mut songs: Vec<(PathBuf, Group)>, cli: &Cli) -> Result<Asked> {
+    for (name, value) in all.iter().chain(songs.iter().flat_map(|(_, own)| own)) {
+        check(name, value)?;
+    }
     for (song, _) in &songs {
         find(song)?;
     }
-    ensure!(songs.len() == 1, "Playlists are not ready yet. Give one song.");
-    let (song, own) = songs.remove(0);
-    let late = WHOLE.into_iter().find(|name| own.contains_key(*name));
-    let mut settings = all;
-    settings.extend(own);
-    if let Some(name) = late {
-        bail!("{name} is for the whole video, so it goes before the song: {}", command(&song, &settings));
+    let several = songs.len() > 1;
+    if several {
+        for (i, (_, own)) in songs.iter().enumerate() {
+            if let Some(name) = WHOLE.into_iter().find(|name| own.contains_key(*name)) {
+                bail!("{name} is for the whole video, so it goes before the first song.");
+            }
+            ensure!(
+                i > 0 || !own.contains_key("join"),
+                "join is the change into a song, and nothing comes before the first one. Put it after a later song, or before all songs."
+            );
+        }
+    } else {
+        // One song has one set of settings.
+        let (song, own) = &mut songs[0];
+        let late = WHOLE.into_iter().find(|name| own.contains_key(*name));
+        all.append(own);
+        if let Some(name) = late {
+            bail!("{name} is for the whole video, so it goes before the song: {}", command(song, &all));
+        }
+        if let Some(value) = all.get("join") {
+            bail!("join is the change into a song, and one song has nothing to join. Leave out join={value}");
+        }
     }
 
-    let no_setting_yet =
-        cli.colour.is_some() || cli.hearing.from.is_some() || cli.hearing.to.is_some() || cli.hearing.strums_from.is_some();
-    if !settings.is_empty() && (cli.visual.is_some() || no_setting_yet) {
-        let refusal = "Use either options such as --visual or settings such as visual=ring, not both.";
-        let Some(visual) = cli.visual.filter(|_| !no_setting_yet && !settings.contains_key("visual")) else { bail!("{refusal}") };
-        settings.insert("visual".into(), visual.name());
-        bail!("{refusal} With settings: {}", command(&song, &settings));
+    let h = &cli.hearing;
+    let cut = h.from.is_some() || h.to.is_some();
+    if cli.visual.is_some() || cli.colour.is_some() || cut || h.strums_from.is_some() {
+        ensure!(
+            !several,
+            "Options such as --visual are for one song. With several songs, write settings such as visual=ring after a song."
+        );
+        if !all.is_empty() {
+            // The same command with settings, where every option has one and none is said twice.
+            let mut written = all.clone();
+            // --colour has no setting, and a part must end after it starts.
+            let mut clear = cli.colour.is_none() && h.to.is_none_or(|to| to > h.from.unwrap_or(0.0));
+            let mut say = |name: &str, value: String| clear &= written.insert(name.into(), value).is_none();
+            if let Some(visual) = cli.visual {
+                say("visual", visual.name());
+            }
+            if cut {
+                let part = Part { from: h.from.unwrap_or(0.0), to: h.to };
+                say("part", part_value(&part));
+            }
+            if let Some(track) = &h.strums_from {
+                say("strums", track.display().to_string());
+            }
+            let refusal = "Use either options such as --visual or settings such as visual=ring, not both.";
+            ensure!(clear, "{refusal}");
+            bail!("{refusal} With settings: {}", command(&songs[0].0, &written));
+        }
     }
-    let visual = match settings.get("visual") {
-        Some(value) => Visual::read(value)?,
-        None => cli.visual.unwrap_or(Visual::Ring),
+
+    let mut wishes: Vec<Wish> = Vec::new();
+    for (song, own) in &songs {
+        let mut settings = all.clone();
+        settings.extend(own.clone());
+        let place = settings.get("scene").map(|value| scene(value)).transpose()?.flatten();
+        ensure!(
+            wishes.first().is_none_or(|first| first.place == place),
+            "A scene for each song is not ready yet. Put scene= before the first song."
+        );
+        let mut spot = layout::Wish::default();
+        for name in PLACING {
+            let Some(value) = settings.get(name) else { continue };
+            if place.is_none() {
+                ensure!(!several, "{name} needs a scene. For example, write scene=lake before the first song.");
+                let example = Group::from([("scene".into(), "lake".into()), (name.into(), value.clone())]);
+                bail!("{name} needs a scene. For example: {}", command(song, &example));
+            }
+            let value = number(name, value)?;
+            match name {
+                "size" => spot.size = value,
+                "x" => spot.x = Some(value),
+                _ => spot.y = Some(value),
+            }
+        }
+        // An empty file name is the same as none.
+        let file = |name: &str| settings.get(name).filter(|value| !value.is_empty()).map(PathBuf::from);
+        wishes.push(Wish {
+            song: song.clone(),
+            visual: settings.get("visual").map(|value| Visual::read(value)).transpose()?.unwrap_or(cli.visual),
+            colour: settings.get("colour").map(|value| colour(value)).transpose()?.filter(|colour| *colour != Colour::Auto),
+            turn: cli.colour.unwrap_or(0),
+            place,
+            spot,
+            part: match settings.get("part") {
+                Some(value) => part(value)?,
+                None => Part { from: h.from.unwrap_or(0.0), to: h.to },
+            },
+            strums: file("strums").or_else(|| h.strums_from.clone()),
+            join: settings.get("join").map(|value| number("join", value)).transpose()?.unwrap_or(4.0),
+        });
+    }
+
+    let scene = wishes[0].place.is_some();
+    let (size, shape) = shape(&all, scene, cli.draft)?;
+    ensure!(!several || !cli.preview, "--preview is for one song. Leave it out, or give one song.");
+    ensure!(!several || cli.still.is_empty(), "--still is for one song. Leave it out, or give one song.");
+    ensure!(!scene || !cli.preview, "Scenes cannot be played in a window yet. Leave out --preview.");
+
+    // The options' track is checked when it is heard, as it always was.
+    let tracks: Vec<&PathBuf> = wishes.iter().filter_map(|wish| wish.strums.as_ref()).filter(|_| h.strums_from.is_none()).collect();
+    for track in &tracks {
+        ensure!(
+            track.is_file(),
+            "There is no file called {}. Write strums= with a separate track of the same song, or leave it out.",
+            track.display()
+        );
+    }
+    let out = all.get("out").filter(|value| !value.is_empty()).map(PathBuf::from);
+    if let Some(out) = &out {
+        let songs: Vec<&PathBuf> = wishes.iter().map(|wish| &wish.song).collect();
+        // Stills and the preview make no video, so nothing is in their way. A playlist looks later, once its file agrees.
+        let saves = wishes.len() == 1 && cli.still.is_empty() && !cli.preview && !cli.check;
+        check_out(out, &songs, &tracks, saves && !cli.force)?;
+    }
+    Ok(Asked { songs: wishes, size, shape, out })
+}
+
+/// Refuses a place where the video cannot or should not be saved.
+fn check_out(out: &Path, songs: &[&PathBuf], tracks: &[&PathBuf], keep: bool) -> Result<()> {
+    let name = out.display();
+    ensure!(
+        out.extension().is_some_and(|ending| ending == "mp4"),
+        "out={name} cannot be used. Write the name of a video that ends in .mp4, for example out=video.mp4"
+    );
+    let folder = out.parent().filter(|folder| !folder.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    ensure!(
+        folder.is_dir(),
+        "out={name} cannot be used. There is no folder called {}. Make it first, or choose another name.",
+        folder.display()
+    );
+    let Ok(there) = out.metadata() else { return Ok(()) };
+    // The same file, however its name is written.
+    let same = |file: &&PathBuf| file.metadata().is_ok_and(|file| (file.dev(), file.ino()) == (there.dev(), there.ino()));
+    let other = "Choose another name, such as out=video.mp4";
+    ensure!(!there.is_dir(), "out={name} cannot be used, because it is a folder. {other}");
+    ensure!(!songs.iter().any(same), "out={name} cannot be used, because it is one of the songs. {other}");
+    ensure!(!tracks.iter().any(same), "out={name} cannot be used, because it is a strums track. {other}");
+    ensure!(!keep, "{name} is already there. Add --force to replace it, or choose another name.");
+    Ok(())
+}
+
+fn draw(_wish: &Wish, visual: Visual, look: Look, timing: &Timing) -> Result<Box<dyn Scene>> {
+    Ok(match visual {
+        Visual::Unfurl => Box::new(Unfurl::from_timing(timing, look)),
+        Visual::Curl => Box::new(Curl::from_timing(timing, look)),
+        Visual::OneLine => Box::new(OneLine::from_timing(timing, look)?),
+        Visual::Fern => Box::new(Fern::from_timing(timing, look)),
+        Visual::Circles => Box::new(Circles::from_timing(timing, look)),
+        Visual::Ring => Box::new(Ring::from_timing(timing, look)),
+    })
+}
+
+/// The figure and every setting that changes the picture, for the name of the video.
+fn label(wish: &Wish, visual: Visual, shape: &str) -> String {
+    let colours = match &wish.colour {
+        Some(colour) => colour.label(),
+        None if wish.turn != 0 => format!("colour{}", wish.turn),
+        None => String::new(),
     };
-    let (look, colours) = match (settings.get("colour"), cli.colour) {
-        (Some(value), _) => (colour(value)?.look(), colour(value)?.label()),
-        (None, Some(degrees)) if degrees != 0 => (Look::from(degrees as f64), format!("colour{degrees}")),
-        _ => (Look::default(), String::new()),
-    };
-    let place = settings.get("scene").map(|value| scene(value)).transpose()?.flatten();
+    let place = wish.place.map_or(String::new(), |place| place.name().into());
     let mut label = format!("-{}", visual.name());
-    for part in [colours, place.map_or(String::new(), |place| place.name().into())].iter().filter(|part| !part.is_empty()) {
-        label += &format!("-{part}");
+    for word in [colours, place].iter().filter(|word| !word.is_empty()) {
+        label += &format!("-{word}");
     }
-    let mut spot = layout::Wish::default();
-    for name in PLACING {
-        let Some(value) = settings.get(name) else { continue };
-        if place.is_none() {
-            let example = Group::from([("scene".into(), "lake".into()), (name.into(), value.clone())]);
-            bail!("{name} needs a scene. For example: {}", command(&song, &example));
-        }
-        let value = number(name, value)?;
-        match name {
-            "size" => spot.size = value,
-            "x" => spot.x = Some(value),
-            _ => spot.y = Some(value),
-        }
-        if name != "size" || value != 1.0 {
+    let spot = &wish.spot;
+    let size = Some(spot.size).filter(|size| *size != 1.0);
+    for (name, value) in PLACING.into_iter().zip([size, spot.x, spot.y]) {
+        if let Some(value) = value {
             label += &format!("-{name}{value}");
         }
     }
-    let (size, shape) = shape(&settings, place.is_some(), cli.draft)?;
-    ensure!(place.is_none() || !cli.preview, "Scenes cannot be played in a window yet. Leave out --preview.");
-    label += &shape;
-    Ok(Wish { song, visual, look, place, spot, size, label })
+    label + shape
+}
+
+/// The end of a playlist video's name: the scene, and the size if it is not the normal one.
+fn label_of_video(asked: &Asked) -> String {
+    let place = asked.songs[0].place.map_or(String::new(), |place| format!("-{}", place.name()));
+    place + &asked.shape
 }
 
 /// The moments to save as pictures, from the start of the part. Each comes with its name in the file.
@@ -276,18 +442,17 @@ struct Hearing {
     listen_again: bool,
 }
 
-/// The part of the song to use, and its timings.
-fn hear(song: &Path, h: &Hearing) -> Result<(Part, Timing)> {
-    let part = Part { from: h.from.unwrap_or(0.0), to: h.to };
-    let (timing, saved) = listen(song, &part, h.strums_from.as_deref(), h.listen_again)?;
+/// The timings of a part of the song.
+fn hear(song: &Path, part: &Part, strums: Option<&Path>, again: bool) -> Result<Timing> {
+    let (timing, saved) = listen(song, part, strums, again)?;
     let source = if saved { "Using the saved timings" } else { "Listened" };
     let beat = match timing.bpm {
         Some(bpm) => format!("a steady {bpm:.1} beats a minute"),
         None => "no steady beat".into(),
     };
     println!("{source}: {} strums in {:.1} s, {beat}", timing.strums.len(), timing.end);
-    println!("Timings: {}", beside(song, &part, h.strums_from.as_deref(), ".timing.json").display());
-    Ok((part, timing))
+    println!("Timings: {}", beside(song, part, strums, ".timing.json").display());
+    Ok(timing)
 }
 
 /// The sound of a part of the song, in stereo.
@@ -303,7 +468,8 @@ fn main() -> Result<()> {
         return update();
     }
     if let Some(Command::Listen { song, hearing }) = cli.command {
-        let (part, timing) = hear(&song, &hearing)?;
+        let part = Part { from: hearing.from.unwrap_or(0.0), to: hearing.to };
+        let timing = hear(&song, &part, hearing.strums_from.as_deref(), hearing.listen_again)?;
         let mut sound = sound(&song, &part, SOUND_RATE)?;
         add_clicks(&mut sound, SOUND_RATE, 2, &timing.strums);
         let clicks = beside(&song, &part, hearing.strums_from.as_deref(), "-clicks.m4a");
@@ -311,33 +477,43 @@ fn main() -> Result<()> {
         println!("Clicks:  {}", clicks.display());
         return Ok(());
     }
-    let Wish { song, visual, look, place, spot, size, label } = understand(&cli)?;
+    if let Some(file) = several::given_file(&cli.items)? {
+        return several::from_file(&cli, &file);
+    }
+    let asked = understand(&cli)?;
+    if asked.songs.len() > 1 || cli.check {
+        return several::from_command(&cli, asked);
+    }
+    let Asked { mut songs, size, shape, out } = asked;
+    let wish = songs.remove(0);
     for time in &cli.still {
         parse_time(time)?;
     }
-    let (part, mut timing) = hear(&song, &cli.hearing)?;
+    let (song, part, strums) = (&wish.song, wish.part, wish.strums.as_deref());
+    let mut timing = hear(song, &part, strums, cli.hearing.listen_again)?;
     let moments = moments(&cli.still, &part, timing.end)?;
-    (timing.punch, timing.pitches) = loudness::hear(&decode(&song, RATE, 1, &part)?);
-    let scene: Box<dyn Scene> = match visual {
-        Visual::Unfurl => Box::new(Unfurl::from_timing(&timing, look)),
-        Visual::Curl => Box::new(Curl::from_timing(&timing, look)),
-        Visual::OneLine => Box::new(OneLine::from_timing(&timing, look)?),
-        Visual::Fern => Box::new(Fern::from_timing(&timing, look)),
-        Visual::Circles => Box::new(Circles::from_timing(&timing, look)),
-        Visual::Ring => Box::new(Ring::from_timing(&timing, look)),
+    (timing.punch, timing.pitches) = loudness::hear(&decode(song, RATE, 1, &part)?);
+    let visual = wish.visual.unwrap_or(Visual::Ring);
+    let look = match &wish.colour {
+        Some(colour) => colour.look(),
+        None if wish.turn != 0 => Look::from(wish.turn as f64),
+        None => Look::default(),
     };
+    let label = label(&wish, visual, &shape);
+    let scene = draw(&wish, visual, look, &timing)?;
+    let place = wish.place;
     if cli.preview {
         let title = format!("{} - {}", song.file_stem().unwrap_or_default().display(), visual.name());
-        return play(&*scene, timing.end, &title, |rate| sound(&song, &part, rate));
+        return play(&*scene, timing.end, &title, |rate| sound(song, &part, rate));
     }
     let film: Box<dyn Film> = match place {
         Some(place) => {
             println!("Preparing the scene");
-            Box::new(Stage::new(place, scene, timing.end, size, spot)?)
+            Box::new(Stage::new(place, scene, timing.end, size, wish.spot)?)
         }
         None => Box::new(scene),
     };
-    let name = |ending: &str| beside(&song, &part, cli.hearing.strums_from.as_deref(), &format!("{label}{ending}"));
+    let name = |ending: &str| beside(song, &part, strums, &format!("{label}{ending}"));
     if !moments.is_empty() {
         for (t, moment) in moments {
             let out = name(&format!("-{moment}.png"));
@@ -346,8 +522,8 @@ fn main() -> Result<()> {
         }
         return Ok(());
     }
-    let out = name(".mp4");
-    let saved = save(&*film, &sound(&song, &part, SOUND_RATE)?, timing.end, size, &out, |done, all| {
+    let out = out.unwrap_or_else(|| name(".mp4"));
+    let saved = save(&*film, &sound(song, &part, SOUND_RATE)?, timing.end, size, &out, |done, all| {
         if done * 100 / all != (done - 1) * 100 / all {
             print!("\rDrawing: {}%", done * 100 / all);
             let _ = std::io::stdout().flush();

@@ -1,5 +1,6 @@
 //! The small language of songs and settings: `visual=ring one.wav colour=ember`.
 //! Settings before the first song are for all songs, the others for the song before them.
+use crate::audio::Part;
 use crate::look::{Look, palette_names};
 use crate::stage::Place;
 use anyhow::{Context, Result, bail, ensure};
@@ -7,10 +8,10 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-/// Every setting there is.
-pub const SETTINGS: [&str; 9] = ["visual", "colour", "scene", "size", "x", "y", "fps", "width", "height"];
+/// Every setting there is, in the order they are written in.
+pub const SETTINGS: [&str; 13] = ["visual", "colour", "scene", "size", "x", "y", "join", "part", "strums", "fps", "width", "height", "out"];
 /// Those that describe the whole video, and so stand before the first song.
-pub const WHOLE: [&str; 3] = ["fps", "width", "height"];
+pub const WHOLE: [&str; 4] = ["fps", "width", "height", "out"];
 /// Those that say where the figure is in its scene.
 pub const PLACING: [&str; 3] = ["size", "x", "y"];
 const MOST_CODES: usize = 5;
@@ -72,10 +73,11 @@ pub fn scene(value: &str) -> Result<Option<Place>> {
     }
 }
 
-/// A value of `size`, `x`, `y`, `width` or `height`. Only digits, with a point between them if needed.
+/// A value of `size`, `x`, `y`, `join`, `width` or `height`. Only digits, with a point between them if needed.
 pub fn number(name: &str, value: &str) -> Result<f64> {
     let (kind, low, high, example) = match name {
         "size" => ("a number", 0.1, 4.0, "1.2"),
+        "join" => ("a number", 1.0, 10.0, "4"),
         "width" => ("an even number", 240.0, 3840.0, "1920"),
         "height" => ("an even number", 240.0, 3840.0, "1080"),
         _ => ("a number", 0.0, 1.0, "0.5"),
@@ -98,16 +100,81 @@ pub fn fps(value: &str) -> Result<u32> {
     }
 }
 
+/// A value of the setting `part`: the start and the end, such as `0:20-2:40` or `0:20-end`.
+pub fn part(value: &str) -> Result<Part> {
+    ensure!(!value.is_empty(), "part= has no value. Write for example part=0:20-2:40");
+    let unreadable = || {
+        format!(
+            "part={value} cannot be read. Write the start and the end as m:ss or h:mm:ss, joined with -, for example part=0:20-2:40 or part=0:20-end"
+        )
+    };
+    let (from, to) = value.split_once('-').with_context(unreadable)?;
+    let (from, start) = read_time(from).with_context(unreadable)?;
+    let (to, end) = match to {
+        "end" => (None, to.into()),
+        _ => read_time(to).map(|(to, written)| (Some(to), written)).with_context(unreadable)?,
+    };
+    ensure!(
+        to.is_none_or(|to| to > from),
+        "part={value} cannot be used. The end has to be later than the start, for example part=0:20-2:40"
+    );
+    let right = format!("{start}-{end}");
+    ensure!(right == value, "part={value} cannot be used. Write part={right}");
+    Ok(Part { from, to })
+}
+
+/// A time as `m:ss` or `h:mm:ss`: the seconds it stands for, and the one way to write it.
+fn read_time(text: &str) -> Option<(f64, String)> {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let (before, seconds) = text.rsplit_once(':')?;
+    let (whole, rest) = seconds.split_once('.').map_or((seconds, None), |(a, b)| (a, Some(b)));
+    if whole.len() != 2 || !digits(whole) || !rest.is_none_or(digits) {
+        return None;
+    }
+    let number = |s: &str| digits(s).then(|| s.parse::<u32>().ok()).flatten().map(u64::from);
+    let minutes = match before.split_once(':') {
+        Some((h, m)) => number(h)? * 60 + number(m).filter(|&under| m.len() == 2 && under < 60)?,
+        None => number(before)?,
+    };
+    let s = seconds.parse::<f64>().ok().filter(|s| *s < 60.0)?;
+    Some((minutes as f64 * 60.0 + s, written(minutes, seconds)))
+}
+
+fn written(minutes: u64, seconds: &str) -> String {
+    match minutes / 60 {
+        0 => format!("{minutes}:{seconds}"),
+        hours => format!("{hours}:{:02}:{seconds}", minutes % 60),
+    }
+}
+
+/// How to write a part as a value of the setting `part`.
+pub fn part_value(part: &Part) -> String {
+    let time = |t: f64| {
+        let millionths = (t * 1e6).round() as u64;
+        let (minutes, left) = (millionths / 60_000_000, millionths % 60_000_000);
+        let mut seconds = format!("{:02}.{:06}", left / 1_000_000, left % 1_000_000);
+        seconds.truncate(seconds.trim_end_matches('0').trim_end_matches('.').len());
+        written(minutes, &seconds)
+    };
+    format!("{}-{}", time(part.from), part.to.map_or("end".into(), time))
+}
+
 /// How to write one song with these settings, each in its right place.
 pub fn command(song: &Path, settings: &Group) -> String {
     // A name that begins like an option would be taken for one.
     let place = if song.as_os_str().as_encoded_bytes().starts_with(b"-") { "./" } else { "" };
     // What the shell would change inside double quotes gets a backslash.
-    let name: String =
-        song.display().to_string().chars().flat_map(|c| "\\\"$`".contains(c).then_some('\\').into_iter().chain([c])).collect();
+    let escaped =
+        |text: &str| -> String { text.chars().flat_map(|c| "\\\"$`".contains(c).then_some('\\').into_iter().chain([c])).collect() };
+    let name = escaped(&song.display().to_string());
+    // A value needs quotes only where the shell would split or change it.
+    let word = |name: &str, value: &str| {
+        let plain = !value.contains(|c: char| c.is_whitespace() || "\\\"'$`&;|<>()*?[]{}!~".contains(c));
+        if plain { format!("{name}={value}") } else { format!("{name}=\"{}\"", escaped(value)) }
+    };
     let given = |whole: bool| SETTINGS.iter().filter(move |s| WHOLE.contains(s) == whole).filter_map(|s| Some((s, settings.get(*s)?)));
-    let before: String = given(true).map(|(name, value)| format!("{name}={value} ")).collect();
-    let after: String = given(false).map(|(name, value)| format!(" {name}={value}")).collect();
+    let before: String = given(true).map(|(name, value)| word(name, value) + " ").collect();
+    let after: String = given(false).map(|(name, value)| format!(" {}", word(name, value))).collect();
     format!("strumline {before}\"{place}{name}\"{after}")
 }
 

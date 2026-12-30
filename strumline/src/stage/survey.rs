@@ -20,6 +20,8 @@ const SMALLER: usize = 5;
 
 pub struct Survey {
     colours: Vec<Colours>,
+    /// How many of those are from before the song.
+    before: usize,
     /// How bright each patch is in the brighter moments: a fifth of the time it is brighter.
     pub bright: Colours,
     /// The light of the brightest moment.
@@ -41,13 +43,21 @@ struct Moment {
 impl Survey {
     /// `page` and `plane`, the plane that lit the pictures of the scene, are both in units. Scenes that are drawn have no plane.
     pub fn of(figure: &dyn Scene, end: f64, page: &Page, plane: Option<[f64; 4]>) -> Survey {
+        Survey::around(figure, end, 0.0, page, plane)
+    }
+
+    /// The same, and the light of the figure from `margin` seconds before the song until `margin` after it.
+    /// Everything else comes from the song itself.
+    pub fn around(figure: &dyn Scene, end: f64, margin: f64, page: &Page, plane: Option<[f64; 4]>) -> Survey {
         let frames = ((end * RATE).ceil() as usize).max(1);
+        let before = (margin * RATE).ceil() as usize;
+        let all = before + (((end + margin) * RATE).ceil() as usize).max(frames);
         let (width, height) = (DRAFT.width as usize, DRAFT.height as usize);
         let large = plane.map(|p| Patches::new(width, height, page, p));
         let small = plane.map(|p| Patches::new(width / SMALLER, height / SMALLER, page, p));
         let linear: [f32; 256] = std::array::from_fn(|v| (v as f32 / 255.0).powf(2.2));
         let look = |i: usize| {
-            let pixels = picture(figure, i as f64 / RATE, DRAFT);
+            let pixels = picture(figure, (i as f64 - before as f64) / RATE, DRAFT);
             let less = shrink(&pixels, width, height);
             let (w, h) = (width / SMALLER, height / SMALLER);
             let light = |x: usize, y: usize| less[(y * w + x) * 4..][..3].iter().map(|v| linear[*v as usize]).fold(0.0, f32::max);
@@ -63,20 +73,27 @@ impl Survey {
         let threads = workers();
         let lanes: Vec<Vec<Moment>> = std::thread::scope(|scope| {
             let look = &look;
-            let lanes: Vec<_> = (0..threads).map(|n| scope.spawn(move || (n..frames).step_by(threads).map(look).collect())).collect();
+            let lanes: Vec<_> = (0..threads).map(|n| scope.spawn(move || (n..all).step_by(threads).map(look).collect())).collect();
             lanes.into_iter().map(|lane| lane.join().expect("the figure could not be drawn")).collect()
         });
-        let moments: Vec<&Moment> = (0..frames).map(|i| &lanes[i % threads][i / threads]).collect();
+        let moments: Vec<&Moment> = (0..all).map(|i| &lanes[i % threads][i / threads]).collect();
 
         let mut now = moments[0].colours;
-        let colours = moments.iter().map(|moment| {
+        let colours = moments.iter().enumerate().map(|(i, moment)| {
+            // The song starts afresh, so that it looks the same with a margin and without.
+            if i == before {
+                now = moment.colours;
+            }
             for (old, new) in now.as_flattened_mut().iter_mut().zip(moment.colours.as_flattened()) {
                 *old = STAYS * *old + (1.0 - STAYS) * new;
             }
             now
         });
+        let colours = colours.collect();
+        let moments = &moments[before..before + frames];
         Survey {
-            colours: colours.collect(),
+            colours,
+            before,
             bright: std::array::from_fn(|p| std::array::from_fn(|c| percentile(moments.iter().map(|m| m.small[p][c]).collect(), 0.8))),
             brightest: moments.iter().map(|m| m.small).max_by(|a, b| total(a).total_cmp(&total(b))).unwrap_or([[0.0; 3]; PATCHES]),
             sides: lasting(moments.iter().map(|m| m.sides).collect()),
@@ -87,9 +104,10 @@ impl Survey {
     /// The light of the figure at a moment, faded.
     pub fn colours(&self, t: f64) -> Colours {
         let last = self.colours.len() - 1;
-        let at = (t * RATE).clamp(0.0, last as f64);
-        let (before, after) = (&self.colours[at as usize], &self.colours[(at as usize + 1).min(last)]);
-        let k = at.fract() as f32;
+        let at = (t * RATE).clamp(-(self.before as f64), (last - self.before) as f64);
+        let i = (at.floor() + self.before as f64) as usize;
+        let (before, after) = (&self.colours[i], &self.colours[(i + 1).min(last)]);
+        let k = (at - at.floor()) as f32;
         std::array::from_fn(|p| std::array::from_fn(|c| before[p][c] + (after[p][c] - before[p][c]) * k))
     }
 }

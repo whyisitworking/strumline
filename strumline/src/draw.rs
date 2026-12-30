@@ -46,6 +46,8 @@ pub fn ease(k: f64) -> f64 {
 }
 
 const RATE: f64 = 200.0;
+/// Seconds in which the sound falls to about a third, after the song has ended.
+pub const FALL: f64 = 0.4;
 
 /// The strums as light: a quick glow, and a slow sway for movement that never jerks.
 pub struct Pulse {
@@ -58,6 +60,8 @@ pub struct Pulse {
     beat: Vec<f64>,
     /// How far the light has come, in seconds of steady movement.
     way: Vec<f64>,
+    /// Length of the song.
+    end: f64,
 }
 
 impl Pulse {
@@ -99,16 +103,16 @@ impl Pulse {
         let sway = running_average(&running_average(&envelope(&raw, n, 0.03, 0.25)));
         let beat = envelope(&hits, n, 0.025, 0.12);
         let way = way(&beat, end);
-        Pulse { glow: envelope(&hits, n, 0.012, 0.2), hits, accents, sway, beat, way }
+        Pulse { glow: envelope(&hits, n, 0.012, 0.2), hits, accents, sway, beat, way, end }
     }
 
     pub fn glow(&self, t: f64) -> f64 {
-        between(&self.glow, t)
+        self.eased(&self.glow, t)
     }
 
     /// A short push on every strum, for movement.
     pub fn beat(&self, t: f64) -> f64 {
-        between(&self.beat, t)
+        self.eased(&self.beat, t)
     }
 
     /// The moment a steady light would be where this one is: it runs on every strum and nearly rests in between.
@@ -120,7 +124,28 @@ impl Pulse {
 
     /// Before the song it holds still, for the parts that follow a little behind.
     pub fn sway(&self, t: f64) -> f64 {
+        self.eased(&self.sway, t.max(0.0))
+    }
+
+    /// The sway of the song alone, which is nothing after its end.
+    pub fn sway_in_song(&self, t: f64) -> f64 {
         between(&self.sway, t.max(0.0))
+    }
+
+    /// After the song its sound dies away. Gives the moment to listen to at `t`, and how much of it is left.
+    pub fn heard(&self, t: f64) -> (f64, f64) {
+        if t < self.end { (t, 1.0) } else { (self.end, (-(t - self.end) / FALL).exp()) }
+    }
+
+    fn eased(&self, a: &[f64], t: f64) -> f64 {
+        let (moment, left) = self.heard(t);
+        if t < self.end {
+            return between(a, moment);
+        }
+        // The end may fall on the very last value, which has none after it.
+        let i = moment * RATE;
+        let at = |i: usize| a[i.min(a.len() - 1)];
+        mix(at(i as usize), at(i as usize + 1), i.fract()) * left
     }
 }
 

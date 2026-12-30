@@ -3,6 +3,9 @@
 ## Unreleased
 
 - Ten palettes for the figures, or your own colours: `strumline song.mp3 visual=ring colour=ember`, or `colour="#ff5a3c+#ffc9a8"`.
+- Several songs in one video: `strumline scene=lake "Song A.wav" "Song B.wav"`. The figures change smoothly from song to song in one scene. The songs and their settings are kept in a `.playlist` file that you can change, only what changed is drawn again, and a stopped run continues.
+- New settings: `join`, `part`, `strums` and `out`. `--check` shows what would be made, and `--force` replaces a video that is already there.
+- Figures now die away gently after the end of their song.
 - Settings such as `visual=ring` after the song. `--visual` and the other options work as before, but not together with settings.
 - Without a figure, `strumline song.mp3` draws the ring.
 
