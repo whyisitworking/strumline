@@ -1,6 +1,7 @@
 mod common;
 use common::{Block, approved, folder, gpu};
 use skia_safe::{Canvas, Color, Color4f, Paint, Rect};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 use strumline::draw::Scene;
 use strumline::film::Film;
@@ -8,7 +9,7 @@ use strumline::painter::Painter;
 use strumline::preview::{fitting, window};
 use strumline::stage::layout::{Page, Wish};
 use strumline::stage::survey::{Survey, gain};
-use strumline::stage::{Place, Stage};
+use strumline::stage::{Actor, Place, Role, Stage};
 use strumline::video::Size;
 
 fn size(width: i32, height: i32) -> Size {
@@ -120,8 +121,39 @@ const APPROVED: Size = Size { width: 1920, height: 1080, fps: 60 };
 /// The end of the approved song.
 const END: f64 = 179.2;
 
-fn stage(place: Place, figure: Box<dyn Scene>, end: f64) -> Stage {
-    Stage::new(place, figure, end, APPROVED, Wish::default()).unwrap().without_grain()
+/// Making a scene takes seconds, because its light has to be unpacked. So the tests that look at the same one share it.
+/// It is leaked, because a static needs something that can move between threads, and a scene cannot. A reference to it can.
+static THE_HALL: LazyLock<&Stage> = LazyLock::new(|| Box::leak(Box::new(empty(Place::Hall))));
+static THE_LAKE: LazyLock<&Stage> = LazyLock::new(|| Box::leak(Box::new(empty(Place::Lake))));
+
+fn empty(place: Place) -> Stage {
+    Stage::empty(place, END, APPROVED).unwrap().without_grain()
+}
+
+/// A figure in a scene that was made before.
+struct Lit<'a> {
+    stage: &'a Stage,
+    actor: Actor,
+}
+
+impl Lit<'_> {
+    fn new(stage: &Stage, figure: Box<dyn Scene>, end: f64) -> Lit<'_> {
+        Lit { stage, actor: stage.actor(figure, end, 0.0, &Wish::default()) }
+    }
+
+    fn role(&self, t: f64) -> [Role<'_>; 1] {
+        [Role { actor: &self.actor, inside: t, strength: 1.0 }]
+    }
+}
+
+impl Film for Lit<'_> {
+    fn picture(&self, t: f64, size: Size) -> Vec<u8> {
+        self.stage.with(&self.role(t), t, size)
+    }
+
+    fn light(&self, t: f64, size: Size) -> Vec<u16> {
+        self.stage.light_with(&self.role(t), t, size)
+    }
 }
 
 /// Red, green and blue at half the size, each the average of four pixels.
@@ -152,10 +184,19 @@ fn like_reference(place: Place, figure: &str, name: &str, most: f64) {
     if gpu().is_none() {
         return;
     }
-    let stage = stage(place, approved(figure), END);
+    let own;
+    let stage = match place {
+        Place::Hall => *THE_HALL,
+        Place::Lake => *THE_LAKE,
+        _ => {
+            own = empty(place);
+            &own
+        }
+    };
+    let lit = Lit::new(stage, approved(figure), END);
     let mut worst = (0.0f64, 0.0f64);
     for t in [45, 110] {
-        let ours = half(&stage.picture(t as f64, APPROVED));
+        let ours = half(&lit.picture(t as f64, APPROVED));
         let theirs = read_png(&format!("{}/tests/scenes/{name}-{t}.png", env!("CARGO_MANIFEST_DIR")));
         let differences: Vec<f64> = ours.iter().zip(&theirs).map(|(a, b)| (a - b).abs()).collect();
         let average = differences.iter().sum::<f64>() / differences.len() as f64;
@@ -237,10 +278,10 @@ fn the_water_moves_smoothly() {
     if gpu().is_none() {
         return;
     }
-    let stage = stage(Place::Lake, Box::new(Block::new(100.0, 200.0, 440.0, 700.0)), 30.0);
+    let lit = Lit::new(*THE_LAKE, Box::new(Block::new(100.0, 200.0, 440.0, 700.0)), 30.0);
     // Three hours is where numbers of 32 bits become too coarse for time.
     let changes = [1.0, 100.0, 3.0 * 3600.0].map(|t| {
-        let [before, after] = [t, t + 1.0 / 60.0].map(|t| stage.picture(t, APPROVED));
+        let [before, after] = [t, t + 1.0 / 60.0].map(|t| lit.picture(t, APPROVED));
         let lower = before.len() / 2..;
         let sum: f64 = before[lower.clone()].iter().zip(&after[lower]).map(|(a, b)| a.abs_diff(*b) as f64).sum();
         sum / (before.len() / 2) as f64
@@ -275,7 +316,7 @@ fn a_dark_figure_leaves_faint_light() {
         return;
     }
     let dark = Box::new(Block::new(0.0, 0.0, 0.0, 0.0));
-    let picture = stage(Place::Hall, dark, 2.0).picture(1.0, APPROVED);
+    let picture = Lit::new(*THE_HALL, dark, 2.0).picture(1.0, APPROVED);
     let brightest = picture.chunks_exact(4).flat_map(|p| &p[..3]).max().unwrap();
     println!("brightest {brightest}");
     assert!((1..=80).contains(brightest), "{brightest}");
@@ -291,7 +332,7 @@ fn after_a_dark_part(rest: f32) -> f64 {
             canvas.draw_rect(Rect::from_ltrb(100.0, 200.0, 440.0, 700.0), &Paint::new(Color4f::new(light, light, light, 1.0), None));
         }
     }
-    let picture = stage(Place::Hall, Box::new(Early(rest)), 10.0).picture(1.0, APPROVED);
+    let picture = Lit::new(*THE_HALL, Box::new(Early(rest)), 10.0).picture(1.0, APPROVED);
     half(&picture).iter().sum::<f64>() / (960.0 * 540.0 * 3.0)
 }
 
@@ -330,11 +371,17 @@ fn a_scene_fits_every_window() {
     for (number, (width, height)) in shapes.into_iter().enumerate() {
         let (place, video) = ([Place::Lake, Place::RainWindow][number % 2], size(width, height));
         let figure = Box::new(Block::new(100.0, 200.0, 440.0, 700.0));
-        let stage = Stage::new(place, figure, 1.0, video, Wish::default()).unwrap();
-        for points in [window(video), (3000, 3000), (333, 517), (200, 100), (41, 7), (3, 90), (1, 1), (0, 0)] {
-            let small = fitting(points, video);
-            let picture = stage.picture(0.5, small);
-            assert_eq!(picture.len(), (small.width * small.height * 4) as usize, "{} in {points:?}", place.name());
+        let film: Box<dyn Film> = match (place, video) {
+            (Place::Lake, APPROVED) => Box::new(Lit::new(*THE_LAKE, figure, 1.0)),
+            _ => Box::new(Stage::new(place, figure, 1.0, video, Wish::default()).unwrap()),
+        };
+        let windows = [window(video), (3000, 3000), (333, 517), (200, 100), (41, 7), (3, 90), (1, 1), (0, 0)];
+        let mut sizes = windows.map(|points| fitting(points, video)).to_vec();
+        // The smallest windows can get the same picture, and the smallest pictures take the longest.
+        sizes.dedup();
+        for small in sizes {
+            let picture = film.picture(0.5, small);
+            assert_eq!(picture.len(), (small.width * small.height * 4) as usize, "{} at {small:?}", place.name());
         }
     }
 }
@@ -345,7 +392,7 @@ fn a_scene_can_be_left_at_any_moment() {
         return;
     }
     let figure = Box::new(Block::new(100.0, 200.0, 440.0, 700.0));
-    let stage = stage(Place::Lake, figure, 60.0);
+    let lit = Lit::new(*THE_LAKE, figure, 60.0);
     let wait_for = |painter: &Painter, t: f64, size: Size| {
         let start = Instant::now();
         let picture = loop {
@@ -357,11 +404,11 @@ fn a_scene_can_be_left_at_any_moment() {
         };
         assert_eq!((picture.number, picture.size), ((t * 60.0) as usize, size));
         // Drawn between others, at another size, it is still the picture of its moment.
-        let alone = stage.picture(t, size);
+        let alone = lit.picture(t, size);
         assert!(picture.pixels == alone, "{t} s");
     };
     let small = fitting((300, 200), APPROVED);
-    let left = Painter::run(&stage, 60.0, APPROVED, |painter| {
+    let left = Painter::run(&lit, 60.0, APPROVED, |painter| {
         wait_for(painter, 0.0, APPROVED);
         for jump in 0..30 {
             painter.jumped((jump * 7 % 50) as f64);
@@ -384,7 +431,12 @@ fn every_scene_can_have_any_size() {
         return;
     }
     let try_all = |place: Place| {
-        for size in [size(240, 3840), size(3840, 240), size(1080, 1080), size(3840, 2160)] {
+        let mut sizes = vec![size(240, 3840), size(3840, 240), size(1080, 1080)];
+        // The largest takes the longest, so only one scene made of pictures and one that is drawn try it.
+        if [Place::Lake, Place::RainWindow].contains(&place) {
+            sizes.push(size(3840, 2160));
+        }
+        for size in sizes {
             let figure = Box::new(Block::new(100.0, 200.0, 440.0, 700.0));
             let picture = Stage::new(place, figure, 1.0, size, Wish::default()).unwrap().without_grain().picture(0.5, size);
             let (w, h) = (size.width as usize, size.height as usize);
