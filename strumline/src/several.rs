@@ -388,9 +388,7 @@ struct SongRecipe<'a> {
 fn keys(asked: &Asked, plan: &Plan, pieces: &[Piece]) -> Result<Vec<String>> {
     let program = fingerprint(&std::env::current_exe()?)?;
     // The timings that are drawn, not the files: those may be changed while the songs are heard.
-    // A length read back from a file can be off in its last digit, so it counts in millionths of a second.
-    let timing = |timing: &Timing| parts::key(&Timing { end: (timing.end * 1e6).round(), ..timing.clone() });
-    let timings = plan.timings.iter().map(timing).collect::<Result<Vec<_>>>()?;
+    let timings = plan.timings.iter().map(parts::key).collect::<Result<Vec<_>>>()?;
     let Size { width, height, fps } = asked.size;
     let scene = asked.songs[0].place.map(|place| place.name());
     let frames = plan.timeline.frames();

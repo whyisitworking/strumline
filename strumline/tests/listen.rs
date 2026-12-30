@@ -1,7 +1,7 @@
 mod common;
 use common::*;
 use std::path::{Path, PathBuf};
-use strumline::audio::{Part, encode_m4a};
+use strumline::audio::{Part, encode_m4a, parse_time};
 use strumline::clicks::add_clicks;
 use strumline::strums::Strum;
 use strumline::timing::*;
@@ -37,6 +37,16 @@ fn saved_timings_are_reused_only_for_the_same_request() {
     assert!(dir.join("a song.timing.json.bak").exists(), "the replaced timings are kept");
     std::fs::write(&json, "{oops").unwrap();
     assert!(listen(&file, &all, None, false).unwrap_err().to_string().contains("--listen-again"));
+}
+
+#[test]
+fn times_are_read_back_exactly() {
+    // One that is off in its last digit is another part of the song, so its saved timings would never be used again.
+    for (minute, hundredth) in (0..10).flat_map(|m| (0..6000).map(move |h| (m, h))) {
+        let time = parse_time(&format!("{minute}:{}", hundredth as f64 / 100.0)).unwrap();
+        let text = serde_json::to_string(&time).unwrap();
+        assert_eq!(serde_json::from_str::<f64>(&text).unwrap(), time);
+    }
 }
 
 #[test]

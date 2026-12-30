@@ -92,7 +92,7 @@ pub fn decode(path: &Path, rate: u32, channels: u16, part: &Part) -> Result<Vec<
 
 /// Writes AAC sound, under a temporary name until it is complete.
 pub fn encode_m4a(samples: &[f32], rate: u32, channels: u16, out: &Path) -> Result<()> {
-    let temporary = Leftover(out.with_extension("part.m4a"));
+    let temporary = Leftover(out.with_extension(format!("{}.part.m4a", std::process::id())));
     let mut child = start(
         Command::new("ffmpeg")
             .args(["-v", "error", "-y", "-f", "f32le", "-ar", &rate.to_string(), "-ac", &channels.to_string(), "-i", "-"])
@@ -107,7 +107,7 @@ pub fn encode_m4a(samples: &[f32], rate: u32, channels: u16, out: &Path) -> Resu
     if sent.is_err() || !done.status.success() {
         bail!("Could not write {} ({})", out.display(), String::from_utf8_lossy(&done.stderr).trim());
     }
-    Ok(std::fs::rename(&temporary.0, out)?)
+    std::fs::rename(&temporary.0, out).with_context(|| format!("Could not write {}", out.display()))
 }
 
 /// Softens the ends of a stretch that was cut out of a song.
