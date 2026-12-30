@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installs or updates strumline and the glow-scenes agent skill on a Mac.
+# Installs or updates strumline and its skill for coding agents on a Mac.
 #   curl -fsSL https://raw.githubusercontent.com/whyisitworking/strumline/main/install.sh | bash
 # From a copy of the repository, ./install.sh installs that copy.
 set -euo pipefail
@@ -7,7 +7,8 @@ set -euo pipefail
 REPO=https://github.com/whyisitworking/strumline.git
 CACHE="$HOME/.cache/strumline"          # the download, kept so that updates build quickly
 BIN="$HOME/.local/bin"
-SKILL="$HOME/.claude/skills/glow-scenes"
+SKILL="$HOME/.agents/skills/strumline"     # where Codex and other agents look
+CLAUDE="$HOME/.claude/skills"
 
 say() { printf '\n==> %s\n' "$*"; }
 stop() { printf '\n%s\n' "$*" >&2; exit 1; }
@@ -59,23 +60,30 @@ Install it from https://brew.sh, then run this installer again."
 }
 
 install_skill() {
-  say "Installing the glow-scenes skill"
+  say "Installing the strumline skill for coding agents"
+  # Whatever is replaced is kept in a backup folder.
+  backup="$HOME/.cache/strumline-replaced/$(date +%Y-%m-%d-%H%M%S)"
+  # The skill had another name before.
+  put_away "$CLAUDE/glow-scenes"
   if [ -L "$SKILL" ]; then
     echo "$SKILL is a link, so it was left alone."
-    return
+  else
+    mkdir -p "$SKILL"
+    rsync -a --checksum --backup --backup-dir="$backup" --exclude .DS_Store "$here/skills/strumline/" "$SKILL/"
   fi
-  # Files that are replaced or no longer used are kept in a backup folder.
-  backup="$HOME/.cache/strumline-replaced/$(date +%Y-%m-%d-%H%M%S)"
-  mkdir -p "$SKILL"
-  # These belonged to compose. The scenes are in strumline now.
-  for old in scripts scenes references; do
-    if [ -e "$SKILL/$old" ]; then
-      mkdir -p "$backup"
-      mv "$SKILL/$old" "$backup/"
-    fi
-  done
-  rsync -a --checksum --backup --backup-dir="$backup" --exclude .DS_Store "$here/skills/glow-scenes/" "$SKILL/"
-  if [ -d "$backup" ]; then echo "Earlier files, with any scenes you added: $backup"; fi
+  # Claude Code has a folder of its own.
+  mkdir -p "$CLAUDE"
+  put_away "$CLAUDE/strumline"
+  [ -L "$CLAUDE/strumline" ] || ln -s "$SKILL" "$CLAUDE/strumline"
+  if [ -d "$backup" ]; then echo "Earlier files: $backup"; fi
+}
+
+# Moves a folder to the backup. Links are left alone.
+put_away() {
+  if [ -d "$1" ] && [ ! -L "$1" ]; then
+    mkdir -p "$backup"
+    mv "$1" "$backup/"
+  fi
 }
 
 # The command that drew the scenes before strumline did.

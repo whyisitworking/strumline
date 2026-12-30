@@ -22,7 +22,7 @@ cd strumline
 | `strumline/tests/scenes/` | Pictures of the approved scenes, for the tests |
 | `strumline/scenes/` | The pictures and positions that the scenes are lit with |
 | `strumline/scenes/blender/` | What the 3D scenes were built and photographed with in Blender, in Python |
-| `skills/glow-scenes/SKILL.md` | What Claude reads to use strumline |
+| `skills/strumline/SKILL.md` | What coding agents read to use strumline |
 | `TECH_DEBT.md` | Known problems left for later. Add to it when you leave one behind |
 
 ## Before you open a pull request

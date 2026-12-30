@@ -1,13 +1,21 @@
 ---
-name: glow-scenes
-description: Use to make a music video from a song with strumline - glowing lines that follow the strums, alone on black or in a scene they light, such as a lake, forest, hall, rainy window, desert or star chart. Also when the `strumline` command is mentioned.
+name: strumline
+description: Make a music video from a song with the strumline command on a Mac. Glowing lines follow the strums, alone on black for Shorts and Reels, or in a scene they light - lake, forest, hall, rainy window, desert or star chart. Use when the user wants a music video, visualiser or lyric-free visual for a song, wants several songs in one video, or mentions strumline.
 ---
 
-# Glow scenes
+# strumline
 
-`strumline` listens to a song and draws a glowing figure that follows the strums, with the sound of the song. On black the video is 1080 x 1920, for Shorts and Reels. In a scene, which the figure itself lights, it is 1920 x 1080.
+`strumline` listens to a song and saves a video of a glowing figure that follows the strums, with the sound of the song. On black the video is 1080 x 1920. In a scene, which the figure itself lights, it is 1920 x 1080. Everything runs on this Mac, and the song is not uploaded.
 
-It runs on this Mac and works from any folder. If it is missing, see "Install or update".
+## Before the first video
+
+Run `command -v strumline`. If it is missing, ask the user whether to install it, because this also adds Rust and ffmpeg with Homebrew when they are missing. It takes a few minutes and works only on a Mac:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/whyisitworking/strumline/main/install.sh | bash
+```
+
+If a setting below is refused as unknown, the command is old: `strumline update`.
 
 ## Make a video
 
@@ -29,17 +37,31 @@ Visuals: `unfurl`, `curl`, `one-line`, `fern`, `circles`, `ring`. Colours: `colo
 
 Any figure can go in any scene. New scenes cannot be added for now: if the user wants one, say so.
 
-Settings are written `name=value`, options start with `--`:
+Settings are written `name=value`, options start with `--`. **Where a setting stands matters:**
 
-| Write | Meaning |
+```bash
+strumline hdr=on fps=30 "Song.mp3" visual=ring scene=lake part=0:40-1:20 --draft
+#         whole video    song       the figure and its scene              options
+```
+
+| Before the song | Meaning |
 |---|---|
-| `--still 0:50,1:10` | Save pictures instead of a video. Use it first for any new pairing |
-| `--draft` | Half size and 30 frames a second, for a quick look |
-| `--preview` | Play it live in a window for the user |
+| `width=1920 height=1080` | Another size, even numbers from 240 to 3840 |
+| `fps=30` | Normally 60 |
+| `hdr=on` | Light brighter than white, for HDR screens. Only when the user wants HDR |
+| `out=FILE.mp4` | Another name or place. If the file is there, it needs `--force` |
+
+| After the song | Meaning |
+|---|---|
 | `part=0:40-1:20` | Only this part. `part=0:40-end` goes to the end |
 | `size=1.2` | Figure a fifth larger, in a scene. `x=` and `y=` (0 to 1) move its middle |
-| `hdr=on` | Before the song. Light brighter than white, for HDR screens. Only when the user wants HDR |
-| `fps=30`, `width=1920 height=1080`, `out=FILE` | Before the song. Normally 60 frames a second |
+| `strums=guitar.wav` | Find the strums in a separate track of the same song |
+
+| Option | Meaning |
+|---|---|
+| `--still 0:50,1:10` | Save pictures of these moments instead of a video, and look at them. Not with `hdr=on` |
+| `--draft` | Half size and 30 frames a second, for a quick look |
+| `--preview` | Play it live in a window, with sound. It runs until the user closes the window, so start it in the background, and only when the user wants it |
 
 `strumline --help` lists the rest. If something is written wrongly, the message says how to write it.
 
@@ -67,10 +89,8 @@ If the command and the `.playlist` file disagree, `strumline` stops. `--force` t
 
 ## Good to know
 
+- Without `out=`, the video goes next to the song, and one of the same name is replaced without asking.
+- `one-line` needs a part with at least 81 strums. If it refuses, use a longer part or another figure.
 - Tall figures that are cut at the sides (fern, unfurl, one-line) get soft edges automatically, except in the hall, where the window frame hides the cut.
 - In 3D scenes the light comes from where the figure normally stands. Small moves look right; with a large change of `x` or `y` the light no longer fits. Check a still.
 - In the forest, two thin trunks stand in front of the figure on purpose. Near things hide it in the other 3D scenes as well.
-
-## Install or update
-
-`strumline update` updates the command and this skill. If `strumline` is missing, ask the user before running the installer from https://github.com/whyisitworking/strumline. Scenes need a graphics chip, which every Mac but some virtual ones has. There was a second command, `compose`, for scenes; it is gone, and the update moved scenes the user had added to `~/.cache/strumline-replaced/`.

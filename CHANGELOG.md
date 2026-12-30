@@ -6,6 +6,7 @@
 - `compose` is gone, and updating removes it. Scenes that you added cannot be used for now; the update moves them to `~/.cache/strumline-replaced/`.
 - HDR, in videos and in the preview: `strumline hdr=on song.mp3 visual=ring`.
 - The preview is smooth in a large window, and no longer shows blocks.
+- The skill is called `strumline` now, and works in Codex and other coding agents as well as Claude Code. For the skill alone: `npx skills add whyisitworking/strumline`.
 - `--still 0:50,1:10` saves pictures instead of a video.
 - Ten palettes for the figures, or your own colours: `strumline song.mp3 visual=ring colour=ember`, or `colour="#ff5a3c+#ffc9a8"`.
 - Several songs in one video: `strumline scene=lake "Song A.wav" "Song B.wav"`. The figures change smoothly from song to song in one scene. The songs and their settings are kept in a `.playlist` file that you can change, only what changed is drawn again, and a stopped run continues.
