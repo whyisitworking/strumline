@@ -1,21 +1,15 @@
 mod common;
-use common::{approved, folder};
+use common::{Block, approved, folder, gpu};
 use skia_safe::{Canvas, Color, Color4f, Paint, Rect};
 use std::time::{Duration, Instant};
 use strumline::draw::Scene;
 use strumline::film::Film;
 use strumline::painter::Painter;
 use strumline::preview::{fitting, window};
-use strumline::stage::gpu::Gpu;
 use strumline::stage::layout::{Page, Wish};
 use strumline::stage::survey::{Survey, gain};
 use strumline::stage::{Place, Stage};
 use strumline::video::Size;
-
-/// Every test here needs it. Some test machines have none.
-fn gpu() -> Option<Gpu> {
-    Gpu::new().map_err(|why| println!("skipped: no usable graphics chip ({why})")).ok()
-}
 
 fn size(width: i32, height: i32) -> Size {
     Size { width, height, fps: 60 }
@@ -72,21 +66,6 @@ fn many_threads_get_their_own_pictures() {
     });
 }
 
-/// A white rectangle on black, in the units of the figures, until a moment.
-struct Block {
-    place: Rect,
-    until: f64,
-}
-
-impl Scene for Block {
-    fn draw(&self, canvas: &Canvas, t: f64) {
-        canvas.clear(Color::BLACK);
-        if t < self.until - 1e-6 {
-            canvas.draw_rect(self.place, &Paint::new(Color4f::new(1.0, 1.0, 1.0, 1.0), None));
-        }
-    }
-}
-
 const HALL: [f64; 4] = [752.0, 39.775, 416.0, 739.556];
 
 fn survey(figure: &dyn Scene, end: f64) -> Survey {
@@ -97,7 +76,7 @@ fn survey(figure: &dyn Scene, end: f64) -> Survey {
 #[test]
 fn light_comes_from_where_the_figure_is() {
     // The page has 5 patches across, each 108 wide, and 8 down, each 120 high.
-    let block = Block { place: Rect::from_ltrb(10.0, 10.0, 98.0, 110.0), until: 9.0 };
+    let block = Block::new(10.0, 10.0, 98.0, 110.0);
     let survey = survey(&block, 1.0);
     let share = 88.0 * 100.0 / (108.0 * 120.0);
     for (patch, colour) in survey.colours(0.5).iter().enumerate() {
@@ -111,7 +90,7 @@ fn light_comes_from_where_the_figure_is() {
 
 #[test]
 fn light_at_the_edges_is_noticed() {
-    let whole_side = Block { place: Rect::from_ltrb(0.0, 0.0, 50.0, 960.0), until: 9.0 };
+    let whole_side = Block::new(0.0, 0.0, 50.0, 960.0);
     let survey = survey(&whole_side, 0.5);
     assert!((survey.sides - 1.0).abs() < 0.01, "{}", survey.sides);
     assert!((survey.ends - 50.0 / 540.0).abs() < 0.01, "{}", survey.ends);
@@ -119,7 +98,7 @@ fn light_at_the_edges_is_noticed() {
 
 #[test]
 fn light_fades_slowly() {
-    let block = Block { place: Rect::from_ltrb(0.0, 0.0, 540.0, 960.0), until: 1.0 };
+    let block = Block { until: 1.0, ..Block::new(0.0, 0.0, 540.0, 960.0) };
     let survey = survey(&block, 2.0);
     // A thirtieth of a second takes 45% of the light. The first dark moment is at 1 s.
     for (t, left) in [(0.95, 1.0), (1.0, 0.55), (1.1, 0.55f32.powi(4)), (1.1 + 1.0 / 60.0, 0.55f32.powi(4) * 0.775)] {
@@ -130,7 +109,7 @@ fn light_fades_slowly() {
 
 #[test]
 fn a_dark_figure_gives_no_light() {
-    let survey = survey(&Block { place: Rect::default(), until: 0.0 }, 1.0);
+    let survey = survey(&Block::new(0.0, 0.0, 0.0, 0.0), 1.0);
     assert_eq!(survey.colours(0.5), [[0.0; 3]; 40]);
     assert_eq!(survey.bright, [[0.0; 3]; 40]);
     assert_eq!(gain(0.12, 0.0), 0.0);
@@ -236,7 +215,7 @@ fn tall_drawn_scenes_have_no_gaps() {
     }
     let tall = size(1080, 1920);
     for (place, width) in [(Place::StarChart, 802.55), (Place::RainWindow, 860.0)] {
-        let figure = Box::new(Block { place: Rect::from_ltrb(100.0, 200.0, 440.0, 700.0), until: 1e9 });
+        let figure = Box::new(Block::new(100.0, 200.0, 440.0, 700.0));
         let picture = Stage::new(place, figure, 30.0, tall, Wish::default()).unwrap().without_grain().picture(1.0, tall);
         // The approved picture was 1080 units high, and 1080 pixels are now as wide as the page.
         let above = ((1920.0 - 1080.0 * 1080.0 / width) / 2.0) as usize;
@@ -258,7 +237,7 @@ fn the_water_moves_smoothly() {
     if gpu().is_none() {
         return;
     }
-    let stage = stage(Place::Lake, Box::new(Block { place: Rect::from_ltrb(100.0, 200.0, 440.0, 700.0), until: 1e9 }), 30.0);
+    let stage = stage(Place::Lake, Box::new(Block::new(100.0, 200.0, 440.0, 700.0)), 30.0);
     // Three hours is where numbers of 32 bits become too coarse for time.
     let changes = [1.0, 100.0, 3.0 * 3600.0].map(|t| {
         let [before, after] = [t, t + 1.0 / 60.0].map(|t| stage.picture(t, APPROVED));
@@ -295,7 +274,7 @@ fn a_dark_figure_leaves_faint_light() {
     if gpu().is_none() {
         return;
     }
-    let dark = Box::new(Block { place: Rect::default(), until: 0.0 });
+    let dark = Box::new(Block::new(0.0, 0.0, 0.0, 0.0));
     let picture = stage(Place::Hall, dark, 2.0).picture(1.0, APPROVED);
     let brightest = picture.chunks_exact(4).flat_map(|p| &p[..3]).max().unwrap();
     println!("brightest {brightest}");
@@ -331,7 +310,7 @@ fn a_size_that_is_too_large_is_explained() {
     if gpu().is_none() {
         return;
     }
-    let figure = || Box::new(Block { place: Rect::from_ltrb(100.0, 100.0, 400.0, 400.0), until: 9.0 });
+    let figure = || Box::new(Block::new(100.0, 100.0, 400.0, 400.0));
     let error = Stage::new(Place::Hall, figure(), 1.0, size(40_000, 400), Wish::default()).err().expect("no chip can do this");
     assert_eq!(error.to_string(), "The graphics chip of this Mac cannot make pictures of 40000 x 400. Choose a smaller size.");
     assert_eq!(error.chain().count(), 2, "and the graphics chip says why: {error:?}");
@@ -350,7 +329,7 @@ fn a_scene_fits_every_window() {
     let shapes = [(1920, 1080), (1080, 1920), (3840, 240), (1080, 1080), (240, 3840), (1366, 768)];
     for (number, (width, height)) in shapes.into_iter().enumerate() {
         let (place, video) = ([Place::Lake, Place::RainWindow][number % 2], size(width, height));
-        let figure = Box::new(Block { place: Rect::from_ltrb(100.0, 200.0, 440.0, 700.0), until: 1e9 });
+        let figure = Box::new(Block::new(100.0, 200.0, 440.0, 700.0));
         let stage = Stage::new(place, figure, 1.0, video, Wish::default()).unwrap();
         for points in [window(video), (3000, 3000), (333, 517), (200, 100), (41, 7), (3, 90), (1, 1), (0, 0)] {
             let small = fitting(points, video);
@@ -365,7 +344,7 @@ fn a_scene_can_be_left_at_any_moment() {
     if gpu().is_none() {
         return;
     }
-    let figure = Box::new(Block { place: Rect::from_ltrb(100.0, 200.0, 440.0, 700.0), until: 1e9 });
+    let figure = Box::new(Block::new(100.0, 200.0, 440.0, 700.0));
     let stage = stage(Place::Lake, figure, 60.0);
     let wait_for = |painter: &Painter, t: f64, size: Size| {
         let start = Instant::now();
@@ -406,7 +385,7 @@ fn every_scene_can_have_any_size() {
     }
     let try_all = |place: Place| {
         for size in [size(240, 3840), size(3840, 240), size(1080, 1080), size(3840, 2160)] {
-            let figure = Box::new(Block { place: Rect::from_ltrb(100.0, 200.0, 440.0, 700.0), until: 1e9 });
+            let figure = Box::new(Block::new(100.0, 200.0, 440.0, 700.0));
             let picture = Stage::new(place, figure, 1.0, size, Wish::default()).unwrap().without_grain().picture(0.5, size);
             let (w, h) = (size.width as usize, size.height as usize);
             let name = format!("{} at {w} x {h}", place.name());

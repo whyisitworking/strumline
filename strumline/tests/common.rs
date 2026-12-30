@@ -1,19 +1,37 @@
 #![allow(dead_code)]
-use skia_safe::{AlphaType, ColorType, Data, EncodedImageFormat, Image, ImageInfo, image::CachingHint, images};
-use std::path::PathBuf;
+use skia_safe::{AlphaType, Canvas, Color, Color4f, ColorType, Data, EncodedImageFormat, Image, ImageInfo, Paint, Rect};
+use skia_safe::{image::CachingHint, images};
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use strumline::circles::Circles;
 use strumline::curl::Curl;
 use strumline::draw::{Page, Scene, ease, mix};
 use strumline::fern::Fern;
 use strumline::figure::Figure;
+use strumline::look::Look;
 use strumline::one_line::{Camera, OneLine};
 use strumline::ring::Ring;
 use strumline::spectrum::frame_rate;
+use strumline::stage::gpu::Gpu;
 use strumline::strums::Strum;
 use strumline::timing::Timing;
 use strumline::unfurl::Unfurl;
 use strumline::video::{DRAFT, Size, picture};
+
 pub const RATE: f64 = 22_050.0;
+pub const FIGURES: [&str; 6] = ["unfurl", "curl", "fern", "circles", "ring", "one-line"];
+
+/// The graphics chip. Some test machines have none, and then the test says so and ends. With NEEDS_GPU=1 it fails instead.
+pub fn gpu() -> Option<Gpu> {
+    match Gpu::new() {
+        Ok(gpu) => Some(gpu),
+        Err(why) if std::env::var("NEEDS_GPU").is_ok_and(|v| v == "1") => panic!("{why:#}"),
+        Err(why) => {
+            eprintln!("Not checked: {why:#}");
+            None
+        }
+    }
+}
 
 /// A fresh folder that belongs to one test.
 pub fn folder(name: &str) -> PathBuf {
@@ -21,6 +39,55 @@ pub fn folder(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
+}
+
+/// The names of everything in a folder, in order.
+pub fn names(dir: &Path) -> Vec<String> {
+    let mut all: Vec<_> = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+    all.sort();
+    all
+}
+
+/// Runs a program that has to work, and gives what it printed.
+pub fn run(command: &mut Command) -> Vec<u8> {
+    let out = command.output().unwrap_or_else(|e| panic!("{command:?}: {e}"));
+    assert!(out.status.success(), "{command:?}: {}", String::from_utf8_lossy(&out.stderr));
+    out.stdout
+}
+
+/// What ffprobe says about the pictures of a video.
+pub fn probe(video: &Path, entries: &str) -> String {
+    let mut ffprobe = Command::new("ffprobe");
+    ffprobe.args(["-v", "error", "-select_streams", "v", "-show_entries", entries, "-of", "csv=p=0"]).arg(video);
+    String::from_utf8(run(&mut ffprobe)).unwrap()
+}
+
+/// Runs the tool in a folder. Gives whether it worked, what it printed and what it complained of.
+pub fn tool(dir: &Path, args: &[&str]) -> (bool, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_strumline")).current_dir(dir).args(args).output().unwrap();
+    let text = |bytes| String::from_utf8(bytes).unwrap().trim().to_owned();
+    (out.status.success(), text(out.stdout), text(out.stderr))
+}
+
+/// Runs the tool, which has to work, and gives what it printed.
+pub fn good(dir: &Path, args: &[&str]) -> String {
+    let (worked, said, why) = tool(dir, args);
+    assert!(worked, "{args:?}: {why}\n{said}");
+    said
+}
+
+/// A sound file with nothing added at its start, so that moments stay where they are.
+pub fn wav(file: &Path, samples: &[f32]) {
+    let data: Vec<u8> = samples.iter().flat_map(|s| ((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()).collect();
+    let rate = RATE as u32;
+    let mut all = b"RIFF".to_vec();
+    all.extend((36 + data.len() as u32).to_le_bytes());
+    all.extend(b"WAVEfmt ");
+    all.extend([16u32.to_le_bytes(), [1, 0, 1, 0], rate.to_le_bytes(), (rate * 2).to_le_bytes(), [2, 0, 16, 0]].concat());
+    all.extend(b"data");
+    all.extend((data.len() as u32).to_le_bytes());
+    all.extend(data);
+    std::fs::write(file, all).unwrap();
 }
 
 /// Plucked strings at the given times.
@@ -83,7 +150,52 @@ pub fn timing(strums: Vec<Strum>, end: f64) -> Timing {
     }
 }
 
-pub fn save_png(pixels: &[u8], size: Size, file: &std::path::Path) {
+/// A figure as the program makes it from the timings of a song.
+pub fn figure(name: &str, song: &Timing, look: impl Into<Look>) -> Box<dyn Scene> {
+    match name {
+        "unfurl" => Box::new(Unfurl::from_timing(song, look)),
+        "curl" => Box::new(Curl::from_timing(song, look)),
+        "fern" => Box::new(Fern::from_timing(song, look)),
+        "circles" => Box::new(Circles::from_timing(song, look)),
+        "ring" => Box::new(Ring::from_timing(song, look)),
+        "one-line" => Box::new(OneLine::from_timing(song, look).unwrap()),
+        other => panic!("there is no figure called {other}"),
+    }
+}
+
+/// A white rectangle on black, in the units of the figures, between two moments of its own song.
+pub struct Block {
+    pub place: Rect,
+    pub from: f64,
+    pub until: f64,
+}
+
+impl Block {
+    pub fn new(left: f32, top: f32, right: f32, bottom: f32) -> Block {
+        Block { place: Rect::from_ltrb(left, top, right, bottom), from: -1e9, until: 1e9 }
+    }
+}
+
+impl Scene for Block {
+    fn draw(&self, canvas: &Canvas, t: f64) {
+        canvas.clear(Color::BLACK);
+        if t >= self.from - 1e-6 && t < self.until - 1e-6 {
+            canvas.draw_rect(self.place, &Paint::new(Color4f::new(1.0, 1.0, 1.0, 1.0), None));
+        }
+    }
+}
+
+/// How bright a picture is on average. Every fourth byte is not a colour.
+pub fn average(picture: &[u8]) -> f64 {
+    picture.chunks_exact(4).flat_map(|p| &p[..3]).map(|v| *v as f64).sum::<f64>() / (picture.len() * 3 / 4) as f64
+}
+
+/// How much two pictures differ on average.
+pub fn difference(a: &[u8], b: &[u8]) -> f64 {
+    a.iter().zip(b).map(|(a, b)| a.abs_diff(*b) as f64).sum::<f64>() / (a.len() * 3 / 4) as f64
+}
+
+pub fn save_png(pixels: &[u8], size: Size, file: &Path) {
     let info = ImageInfo::new((size.width, size.height), ColorType::BGRA8888, AlphaType::Premul, None);
     let image = images::raster_from_data(&info, Data::new_copy(pixels), size.width as usize * 4).unwrap();
     std::fs::write(file, image.encode(None, EncodedImageFormat::PNG, None).unwrap().as_bytes()).unwrap();
@@ -108,8 +220,7 @@ pub fn same_as(scene: &dyn Scene, name: &str, moments: &[&str], size: Size) {
         let mut theirs = vec![0; ours.len()];
         assert_eq!((image.width(), image.height()), (size.width, size.height), "{name}");
         assert!(image.read_pixels(&info, &mut theirs, w * 4, (0, 0), CachingHint::Disallow));
-        let sum: f64 = ours.iter().zip(&theirs).map(|(a, b)| a.abs_diff(*b) as f64).sum();
-        let difference = sum / (ours.len() * 3 / 4) as f64;
+        let difference = difference(&ours, &theirs);
         println!("{name} at {t} s: difference {difference:.4}");
         worst = worst.max(difference);
         // Small things such as a ring or a glow vanish in the average, so every little square has to match too.
@@ -128,22 +239,29 @@ pub fn same_as(scene: &dyn Scene, name: &str, moments: &[&str], size: Size) {
     assert!(worst < 0.25 && squares == 0, "{worst} {squares}");
 }
 
-struct Song {
-    strums: Vec<Strum>,
+pub struct Song {
+    pub strums: Vec<Strum>,
     /// Name, start and end of each part of the song.
-    parts: Vec<(String, f64, f64)>,
+    pub parts: Vec<(String, f64, f64)>,
+    /// When each note of the melody starts, and how high it is.
+    melody: Vec<(f64, f64)>,
+    lowest: f64,
+    highest: f64,
     bar: f64,
     end: f64,
 }
 
 /// The approved timings.
-fn song() -> Song {
+pub fn approved_song() -> Song {
     let notes: serde_json::Value = serde_json::from_str(include_str!("notes.json")).unwrap();
     let number = |v: &serde_json::Value| v.as_f64().unwrap();
     let list = |key: &str| notes[key].as_array().unwrap().clone();
     Song {
         strums: list("strum").iter().map(|s| Strum(number(&s[0]), number(&s[1]))).collect(),
         parts: list("sec").iter().map(|s| (s[0].as_str().unwrap().into(), number(&s[1]), number(&s[2]))).collect(),
+        melody: list("mel").iter().map(|m| (number(&m[0]), number(&m[1]))).collect(),
+        lowest: number(&notes["lo"]),
+        highest: number(&notes["hi"]),
         bar: number(&notes["bar"]),
         end: number(&notes["end"]),
     }
@@ -155,7 +273,7 @@ pub fn approved(figure: &str) -> Box<dyn Scene> {
 }
 
 pub fn approved_on(figure: &str, page: Page) -> Box<dyn Scene> {
-    let Song { strums, parts, end, bar } = song();
+    let Song { strums, parts, end, bar, .. } = approved_song();
     match figure {
         "unfurl" => Box::new(approved_unfurl(&strums, parts, end).on(page)),
         "curl" => Box::new(approved_curl(&strums, parts, end).on(page)),
@@ -224,22 +342,15 @@ fn approved_ring(strums: Vec<Strum>, end: f64) -> Ring {
 
 /// The song and camera of the approved sketch.
 fn approved_line() -> OneLine {
-    let notes: serde_json::Value = serde_json::from_str(include_str!("notes.json")).unwrap();
-    let pairs = |key: &str| -> Vec<(f64, f64)> {
-        notes[key].as_array().unwrap().iter().map(|p| (p[0].as_f64().unwrap(), p[1].as_f64().unwrap())).collect()
-    };
-    let (melody, end) = (pairs("mel"), notes["end"].as_f64().unwrap());
-    let (lo, hi) = (notes["lo"].as_f64().unwrap(), notes["hi"].as_f64().unwrap());
-    let note = |i: i64| ((melody[i.clamp(0, melody.len() as i64 - 1) as usize].1 - lo) / (hi - lo)).clamp(0.0, 1.0);
-    let list = pairs("strum");
-    let heights: Vec<f64> = list
+    let Song { strums, melody, lowest, highest, end, .. } = approved_song();
+    let note = |i: i64| ((melody[i.clamp(0, melody.len() as i64 - 1) as usize].1 - lowest) / (highest - lowest)).clamp(0.0, 1.0);
+    let heights: Vec<f64> = strums
         .iter()
-        .map(|&(t, _)| {
+        .map(|&Strum(t, _)| {
             let i = (melody.partition_point(|m| m.0 <= t) as i64 - 1).clamp(0, melody.len() as i64 - 2);
             (note(i - 1) + 2.0 * note(i) + 2.0 * note(i + 1) + note(i + 2)) / 6.0
         })
         .collect();
-    let strums: Vec<Strum> = list.iter().map(|&(t, s)| Strum(t, s as _)).collect();
     let camera = Camera { first: 66.0, zoom_for: 135.0, out_from: end - 22.0, out_for: 17.0, last: 7.7 };
     OneLine::new(&strums, &heights, end, &Figure::new(1, 6), camera, 0.0)
 }

@@ -1,15 +1,9 @@
 mod common;
-use common::{strums, timing};
+use common::{FIGURES, figure, strums, timing};
 use skia_safe::Color4f;
-use strumline::circles::Circles;
-use strumline::curl::Curl;
 use strumline::draw::Scene;
-use strumline::fern::Fern;
 use strumline::look::{Look, PALETTES, lightness, palette_names};
-use strumline::one_line::OneLine;
-use strumline::ring::Ring;
 use strumline::spectrum::frame_rate;
-use strumline::unfurl::Unfurl;
 use strumline::video::{DRAFT, picture};
 
 /// Every palette, and codes that are hard to use: very strong, or without any hue.
@@ -102,14 +96,7 @@ fn figures(look: Look) -> [(&'static str, Box<dyn Scene>); 6] {
     let mut song = timing(strums((0..90).map(|i| 0.1 + i as f64 * 0.11)), 10.0);
     let frames = (10.0 * frame_rate()) as usize;
     song.pitches = (0..frames).map(|i| std::array::from_fn(|k| 0.5 + 0.5 * (k as f32 * 0.3 + i as f32 * 0.02).sin())).collect();
-    [
-        ("ring", Box::new(Ring::from_timing(&song, look.clone()))),
-        ("curl", Box::new(Curl::from_timing(&song, look.clone()))),
-        ("unfurl", Box::new(Unfurl::from_timing(&song, look.clone()))),
-        ("fern", Box::new(Fern::from_timing(&song, look.clone()))),
-        ("circles", Box::new(Circles::from_timing(&song, look.clone()))),
-        ("one-line", Box::new(OneLine::from_timing(&song, look).unwrap())),
-    ]
+    FIGURES.map(|name| (name, figure(name, &song, look.clone())))
 }
 
 /// The sum of blue, green and red over a picture.

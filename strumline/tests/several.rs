@@ -1,25 +1,11 @@
 //! The program with several songs: the playlist file, the kept pieces and the one video.
 mod common;
-use common::{RATE, folder, plucks};
+use common::{folder, good, gpu, names, plucks, probe, run, tool, wav};
 use std::collections::BTreeSet;
 use std::io::BufRead;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
-
-/// A sound file with nothing added at its start, so that moments stay where they are.
-fn wav(path: &Path, samples: &[f32]) {
-    let data: Vec<u8> = samples.iter().flat_map(|s| ((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()).collect();
-    let rate = RATE as u32;
-    let mut all = b"RIFF".to_vec();
-    all.extend((36 + data.len() as u32).to_le_bytes());
-    all.extend(b"WAVEfmt ");
-    all.extend([16u32.to_le_bytes(), [1, 0, 1, 0], rate.to_le_bytes(), (rate * 2).to_le_bytes(), [2, 0, 16, 0]].concat());
-    all.extend(b"data");
-    all.extend((data.len() as u32).to_le_bytes());
-    all.extend(data);
-    std::fs::write(path, all).unwrap();
-}
 
 /// A song with a strum about every third of a second. Songs with another `kind` sound different.
 fn song(dir: &Path, name: &str, seconds: f64, kind: usize) {
@@ -28,29 +14,10 @@ fn song(dir: &Path, name: &str, seconds: f64, kind: usize) {
     wav(&dir.join(name), &plucks(&times, seconds));
 }
 
-/// Runs the tool in a folder. Gives whether it worked, what it printed and what it complained of.
-fn tool(dir: &Path, args: &[&str]) -> (bool, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_strumline")).current_dir(dir).args(args).output().unwrap();
-    let text = |bytes| String::from_utf8(bytes).unwrap().trim().to_owned();
-    (out.status.success(), text(out.stdout), text(out.stderr))
-}
-
-fn good(dir: &Path, args: &[&str]) -> String {
-    let (worked, said, why) = tool(dir, args);
-    assert!(worked, "{args:?}: {why}\n{said}");
-    said
-}
-
 fn refused(dir: &Path, args: &[&str]) -> String {
     let (worked, said, why) = tool(dir, args);
     assert!(!worked, "{args:?}: {said}");
     why.strip_prefix("Error: ").unwrap_or_else(|| panic!("{args:?}: {why}")).to_owned()
-}
-
-fn names(dir: &Path) -> Vec<String> {
-    let mut all: Vec<_> = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
-    all.sort();
-    all
 }
 
 /// The finished pieces in a folder.
@@ -72,15 +39,6 @@ fn drawn(dir: &Path, parts: &str, args: &[&str]) -> (usize, usize) {
 
 fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-}
-
-fn probe(video: &Path, entries: &str) -> String {
-    let out = Command::new("ffprobe")
-        .args(["-v", "error", "-select_streams", "v:0", "-show_entries", entries, "-of", "csv=p=0"])
-        .arg(video)
-        .output()
-        .unwrap();
-    String::from_utf8(out.stdout).unwrap()
 }
 
 #[test]
@@ -164,14 +122,8 @@ fn a_change_redraws_only_what_it_touches() {
 
 /// The red, green and blue of a picture, or of a video at a moment.
 fn pixels(file: &Path, at: &str) -> Vec<u8> {
-    let out = Command::new("ffmpeg")
-        .args(["-v", "error", "-i"])
-        .arg(file)
-        .args(["-ss", at, "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    out.stdout
+    let end = ["-ss", at, "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"];
+    run(Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(file).args(end))
 }
 
 #[test]
@@ -394,7 +346,7 @@ fn the_last_song_flashes_and_beeps_together() {
 
 #[test]
 fn a_playlist_in_a_scene() {
-    if strumline::stage::gpu::Gpu::new().is_err() {
+    if gpu().is_none() {
         return;
     }
     let dir = folder("several-scene");
@@ -422,19 +374,19 @@ fn edits_and_notes_are_never_lost() {
     let file = dir.join("mix.playlist");
     // Changed while the songs are being heard.
     std::fs::write(&file, "join=1\n\na.wav\nb.wav\nc.wav\n").unwrap();
-    let mut run = Command::new(env!("CARGO_BIN_EXE_strumline"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_strumline"))
         .current_dir(&dir)
         .args(["mix.playlist", "--draft"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let mut said = std::io::BufReader::new(run.stdout.take().unwrap());
+    let mut said = std::io::BufReader::new(child.stdout.take().unwrap());
     std::io::BufRead::read_line(&mut said, &mut String::new()).unwrap();
     let mine = "join=1\n\n# my note\na.wav  colour=violet\nb.wav\nc.wav\n";
     std::fs::write(&file, mine).unwrap();
     std::io::copy(&mut said, &mut std::io::sink()).unwrap();
-    let out = run.wait_with_output().unwrap();
+    let out = child.wait_with_output().unwrap();
     assert!(!out.status.success());
     assert!(String::from_utf8(out.stderr).unwrap().contains("was changed while the songs were being heard"));
     assert_eq!(read(&file), mine);
@@ -478,15 +430,15 @@ fn timings_changed_while_the_songs_are_heard_are_drawn_next_time() {
 
     // The second song takes a while to hear, and the timings of the first are changed meanwhile.
     song(&dir, "b.wav", 12.0, 1);
-    let mut run = Command::new(env!("CARGO_BIN_EXE_strumline")).current_dir(&dir).args(command).stdout(Stdio::piped()).spawn().unwrap();
-    let mut said = std::io::BufReader::new(run.stdout.take().unwrap()).lines();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_strumline")).current_dir(&dir).args(command).stdout(Stdio::piped()).spawn().unwrap();
+    let mut said = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
     assert!(said.any(|line| line.unwrap().starts_with("Listening to song 2")));
     let file = dir.join("a.timing.json");
     let mut timing: serde_json::Value = serde_json::from_str(&read(&file)).unwrap();
     timing["strums"].as_array_mut().unwrap().truncate(3);
     std::fs::write(&file, timing.to_string()).unwrap();
     said.for_each(drop);
-    assert!(run.wait().unwrap().success());
+    assert!(child.wait().unwrap().success());
     // The first song and its join.
     assert_eq!(drawn(&dir, parts, &command), (2, 3));
 }

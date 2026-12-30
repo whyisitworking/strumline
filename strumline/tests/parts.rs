@@ -1,3 +1,5 @@
+mod common;
+use common::{folder, names, probe, run};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -5,31 +7,14 @@ use std::sync::OnceLock;
 use strumline::audio::decode;
 use strumline::parts::{Parts, free, key};
 
-/// A folder of its own for one test, empty at the start.
-fn scratch(name: &str) -> PathBuf {
-    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("parts").join(name);
-    let _ = std::fs::remove_dir_all(&folder);
-    std::fs::create_dir_all(&folder).unwrap();
-    folder
-}
-
-fn run(program: &str, command: &mut Command) -> Vec<u8> {
-    let out = command.output().unwrap_or_else(|e| panic!("{program}: {e}"));
-    assert!(out.status.success(), "{program}: {}", String::from_utf8_lossy(&out.stderr));
-    out.stdout
-}
-
 /// Encodes a made-up picture the way pictures of a video are encoded.
 fn encode(source: &str, out: &Path) {
-    run(
-        "ffmpeg",
-        Command::new("ffmpeg")
-            .args(["-v", "error", "-y", "-f", "lavfi", "-i", source])
-            .args(["-c:v", "libx264", "-crf", "15", "-preset", "medium", "-aq-mode", "3", "-g", "30", "-flags", "+cgop"])
-            .args(["-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"])
-            .args(["-vf", "setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709", "-f", "mp4"])
-            .arg(out),
-    );
+    run(Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", source])
+        .args(["-c:v", "libx264", "-crf", "15", "-preset", "medium", "-aq-mode", "3", "-g", "30", "-flags", "+cgop"])
+        .args(["-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"])
+        .args(["-vf", "setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709", "-f", "mp4"])
+        .arg(out));
 }
 
 fn testsrc(first: usize, frames: usize) -> String {
@@ -66,7 +51,7 @@ const ALL: usize = 2517;
 fn long() -> &'static Path {
     static VIDEO: OnceLock<PathBuf> = OnceLock::new();
     VIDEO.get_or_init(|| {
-        let folder = scratch("long");
+        let folder = folder("parts-long");
         let parts = Parts::open(&folder.join("pieces")).unwrap();
         let mut first = 0;
         let sources: Vec<String> = LENGTHS
@@ -81,14 +66,6 @@ fn long() -> &'static Path {
         parts.join(false, &keys, &out, quiet(ALL)).unwrap();
         out
     })
-}
-
-fn probe(video: &Path, entries: &str) -> String {
-    let text = run(
-        "ffprobe",
-        Command::new("ffprobe").args(["-v", "error", "-select_streams", "v", "-show_entries", entries, "-of", "csv=p=0"]).arg(video),
-    );
-    String::from_utf8(text).unwrap()
 }
 
 #[test]
@@ -125,7 +102,7 @@ fn joined_pieces_look_like_one_go() {
 
 #[test]
 fn sound_and_picture_stay_together() {
-    let folder = scratch("sync");
+    let folder = folder("parts-sync");
     let parts = Parts::open(&folder.join("pieces")).unwrap();
     // A white picture in the first, middle and last piece, at these frames of the whole video.
     let (lengths, flashes) = ([120, 90, 150], [45, 160, 330]);
@@ -154,8 +131,7 @@ fn sound_and_picture_stay_together() {
         })
         .unwrap();
 
-    let grey =
-        run("ffmpeg", Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(&out).args(["-f", "rawvideo", "-pix_fmt", "gray", "-"]));
+    let grey = run(Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(&out).args(["-f", "rawvideo", "-pix_fmt", "gray", "-"]));
     let seen: Vec<f64> = grey
         .chunks(320 * 180)
         .enumerate()
@@ -176,15 +152,9 @@ fn sound_and_picture_stay_together() {
     }
 }
 
-fn names(folder: &Path) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
-    names.sort();
-    names
-}
-
 #[test]
 fn a_half_piece_is_never_used() {
-    let folder = scratch("half");
+    let folder = folder("parts-half");
     let k = "0123456789abcdef";
     std::fs::write(folder.join("fedcba9876543210.part.mp4"), "left by a stopped run").unwrap();
     let parts = Parts::open(&folder).unwrap();
@@ -219,7 +189,7 @@ fn a_half_piece_is_never_used() {
 
 #[test]
 fn the_folder_has_one_user() {
-    let folder = scratch("one-user");
+    let folder = folder("parts-one-user");
     let first = Parts::open(&folder).unwrap();
     let making = folder.join("0123456789abcdef.part.mp4");
     std::fs::write(&making, "being made").unwrap();
@@ -233,7 +203,7 @@ fn the_folder_has_one_user() {
 
 #[test]
 fn only_pieces_are_deleted() {
-    let folder = scratch("only-pieces");
+    let folder = folder("parts-only-pieces");
     let parts = Parts::open(&folder).unwrap();
     let (kept, dropped) = ("00000000000000aa", "00000000000000bb");
     let others = [
@@ -268,7 +238,7 @@ fn only_pieces_are_deleted() {
 
 #[test]
 fn a_failed_join_says_why_and_leaves_nothing() {
-    let folder = scratch("failed");
+    let folder = folder("parts-failed");
     let parts = Parts::open(&folder.join("pieces")).unwrap();
     let good = pieces(&parts, &[testsrc(0, 60)]).remove(0);
     let damaged = "0123456789abcdef".to_string();
@@ -301,7 +271,7 @@ fn a_failed_join_says_why_and_leaves_nothing() {
 
 #[test]
 fn odd_folder_names_work() {
-    let folder = scratch("odd").join("it's - \"a\": é").join("-b #1? 50% \\ ");
+    let folder = folder("parts-odd").join("it's - \"a\": é").join("-b #1? 50% \\ ");
     std::fs::create_dir_all(&folder).unwrap();
     let parts = Parts::open(&folder.join("c: d.parts")).unwrap();
     let keys = pieces(&parts, &[testsrc(0, 30), testsrc(30, 30)]);

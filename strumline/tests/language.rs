@@ -1,9 +1,8 @@
 mod common;
-use common::{RATE, folder, plucks};
+use common::{RATE, folder, good, gpu, names, plucks, tool};
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use strumline::audio::Part;
 use strumline::audio::encode_m4a;
 use strumline::language::{Colour, Group, Item, arrange, colour, item, nearest, number, part};
@@ -146,12 +145,6 @@ fn any_order_means_the_same() {
     }
 }
 
-/// Runs the tool in a folder. Gives whether it worked, and what it said.
-fn tool(dir: &Path, args: &[&str]) -> (bool, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_strumline")).current_dir(dir).args(args).output().unwrap();
-    (out.status.success(), String::from_utf8(out.stderr).unwrap().trim().to_owned())
-}
-
 /// In place of a message: every setting is accepted, and the run goes on to listen to a file that is not sound.
 const ALL_RIGHT: &str = "Could not read any sound from ";
 
@@ -164,11 +157,12 @@ fn check_said(said: &str, says: &str, args: &[&str]) {
     }
 }
 
+fn ending(dir: &Path, end: &str) -> Vec<String> {
+    names(dir).into_iter().filter(|name| name.ends_with(end)).collect()
+}
+
 fn videos(dir: &Path) -> Vec<String> {
-    let mut all: Vec<_> = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
-    all.retain(|f| f.ends_with(".mp4"));
-    all.sort();
-    all
+    ending(dir, ".mp4")
 }
 
 #[test]
@@ -248,13 +242,11 @@ fn mistakes_are_explained_before_anything_is_drawn() {
         (&["song.mp3", "--to", "0:05", "--visual", "ring", "colour=ember"], with("\"song.mp3\" visual=ring colour=ember part=0:00-0:05")),
         (&["song.mp3", "--strums-from", "two.mp3", "visual=ring"], with("\"song.mp3\" visual=ring strums=two.mp3")),
     ] {
-        let (worked, said) = tool(&dir, args);
+        let (worked, _, said) = tool(&dir, args);
         assert!(!worked, "{args:?}");
         check_said(&said, &says, args);
     }
-    let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|f| f.unwrap().file_name()).collect();
-    left.sort();
-    assert_eq!(left.len(), 7, "{left:?}");
+    assert_eq!(names(&dir).len(), 7, "{:?}", names(&dir));
 }
 
 #[test]
@@ -287,28 +279,18 @@ fn scenes_and_stills_get_their_own_names() {
     let dir = folder("scenes");
     let times: Vec<f64> = (0..10).map(|i| 0.3 + i as f64 * 0.25).collect();
     encode_m4a(&plucks(&times, 3.0), RATE as u32, 1, &dir.join("song.m4a")).unwrap();
-    let good = |args: &[&str]| {
-        let (worked, said) = tool(&dir, args);
-        assert!(worked, "{args:?}: {said}");
-    };
-    let files = |ending: &str| {
-        let mut all: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
-        all.retain(|f| f.ends_with(ending));
-        all.sort();
-        all
-    };
-    let (worked, said) = tool(&dir, &["song.m4a", "--still", "9:00"]);
+    let (worked, _, said) = tool(&dir, &["song.m4a", "--still", "9:00"]);
     assert!(!worked && said.contains("9:00 is not in the part that is used"), "{said}");
     assert!(!tool(&dir, &["song.m4a", "--still", "0:01", "--preview"]).0);
-    good(&["song.m4a", "--still", "0:01,0:02.5"]);
+    good(&dir, &["song.m4a", "--still", "0:01,0:02.5"]);
     // Times count from the start of the song.
-    good(&["song.m4a", "--from", "0:01", "--still", "0:02"]);
+    good(&dir, &["song.m4a", "--from", "0:01", "--still", "0:02"]);
     // The usual size needs no name, a wide one never replaces it.
-    good(&["width=1080", "height=1920", "song.m4a", "--still", "0:01"]);
-    good(&["width=1920", "height=1080", "song.m4a", "--still", "0:01"]);
-    good(&["width=250", "height=250", "song.m4a", "visual=fern", "--still", "0:01", "--draft"]);
+    good(&dir, &["width=1080", "height=1920", "song.m4a", "--still", "0:01"]);
+    good(&dir, &["width=1920", "height=1080", "song.m4a", "--still", "0:01"]);
+    good(&dir, &["width=250", "height=250", "song.m4a", "visual=fern", "--still", "0:01", "--draft"]);
     assert_eq!(
-        files(".png"),
+        ending(&dir, ".png"),
         [
             "song-0m01-end-ring-0m02.png",
             "song-fern-250x250-draft-0m01.png",
@@ -322,7 +304,7 @@ fn scenes_and_stills_get_their_own_names() {
         (reader.info().width, reader.info().height)
     };
     assert_eq!((size("song-ring-1920x1080-0m01.png"), size("song-fern-250x250-draft-0m01.png")), ((1920, 1080), (124, 124)));
-    if strumline::stage::gpu::Gpu::new().is_err() {
+    if gpu().is_none() {
         return;
     }
     std::thread::scope(|scope| {
@@ -332,11 +314,11 @@ fn scenes_and_stills_get_their_own_names() {
             &["song.m4a", "scene=star-chart", "--draft"],
             &["width=480", "height=270", "fps=30", "song.m4a", "scene=star-chart", "size=1"],
         ] {
-            scope.spawn(|| good(args));
+            scope.spawn(|| good(&dir, args));
         }
     });
-    assert_eq!(files(".mp4"), ["song-ring-star-chart-480x270-30fps.mp4", "song-ring-star-chart-draft.mp4"]);
-    let all = files(".png");
+    assert_eq!(ending(&dir, ".mp4"), ["song-ring-star-chart-480x270-30fps.mp4", "song-ring-star-chart-draft.mp4"]);
+    let all = ending(&dir, ".png");
     assert!(all.contains(&"song-ring-lake-0m01.png".into()), "{all:?}");
     assert!(all.contains(&"song-ring-ember-star-chart-size1.2-x0.3-480x270-0m01.png".into()), "{all:?}");
     assert_eq!((size("song-ring-0m01.png"), size("song-ring-lake-0m01.png")), ((1080, 1920), (1920, 1080)));
@@ -351,13 +333,11 @@ fn every_colour_gets_its_own_video() {
     for args in
         [&[song, "--draft", "colour=ember"][..], &["colour=ember", song, "colour=#2f9dff", "--draft"], &[song, "colour=auto", "--draft"]]
     {
-        let (worked, said) = tool(&dir, args);
-        assert!(worked, "{args:?}: {said}");
+        good(&dir, args);
     }
     assert_eq!(videos(&dir), ["my song é-ring-2f9dff-draft.mp4", "my song é-ring-draft.mp4", "my song é-ring-ember-draft.mp4"]);
     // The older options work as before.
-    let (worked, said) = tool(&dir, &[song, "--visual", "circles", "--colour", "-120", "--from", "0:01", "--draft"]);
-    assert!(worked, "{said}");
+    good(&dir, &[song, "--visual", "circles", "--colour", "-120", "--from", "0:01", "--draft"]);
     assert_eq!(videos(&dir).len(), 4);
     assert_eq!(videos(&dir)[0], "my song é-0m01-end-circles-colour-120-draft.mp4");
 }
@@ -507,7 +487,7 @@ fn new_settings_are_checked_before_anything_is_drawn() {
         (&["song.mp3", "--from", "0:05", "--to", "0:01", "visual=ring"], not_both.into()),
         (&["song.mp3", "--from", "0:01", "--colour", "9", "visual=ring"], not_both.into()),
     ] {
-        let (worked, said) = tool(&dir, args);
+        let (worked, _, said) = tool(&dir, args);
         assert!(!worked, "{args:?}");
         check_said(&said, &says, args);
     }
@@ -522,30 +502,26 @@ fn part_and_strums_do_what_the_options_do() {
     for name in ["song.m4a", "lead.m4a"] {
         encode_m4a(&plucks(&times, 6.0), RATE as u32, 1, &dir.join(name)).unwrap();
     }
-    let good = |args: &[&str]| {
-        let (worked, said) = tool(&dir, args);
-        assert!(worked, "{args:?}: {said}");
-    };
     let name = "song-0m01-0m05+lead-ring-0m02.png";
     let read = || std::fs::read(dir.join(name)).unwrap();
-    good(&["song.m4a", "--from", "0:01", "--to", "0:05", "--strums-from", "lead.m4a", "--still", "0:02"]);
+    good(&dir, &["song.m4a", "--from", "0:01", "--to", "0:05", "--strums-from", "lead.m4a", "--still", "0:02"]);
     let by_options = read();
     std::fs::remove_file(dir.join(name)).unwrap();
-    good(&["song.m4a", "part=0:01-0:05", "strums=lead.m4a", "--still", "0:02"]);
+    good(&dir, &["song.m4a", "part=0:01-0:05", "strums=lead.m4a", "--still", "0:02"]);
     assert!(read() == by_options, "the pictures differ");
     // Every normal value can be written out, and changes no name.
-    good(&["out=", "song.m4a", "part=0:00-end", "strums=", "visual=auto", "colour=auto", "--still", "0:02"]);
+    good(&dir, &["out=", "song.m4a", "part=0:00-end", "strums=", "visual=auto", "colour=auto", "--still", "0:02"]);
     assert!(dir.join("song-ring-0m02.png").exists());
     // `out` names the video, and only --force replaces one.
     std::fs::create_dir(dir.join("made")).unwrap();
     let args = ["out=made/my video.mp4", "song.m4a", "--draft"];
-    good(&args);
+    good(&dir, &args);
     assert_eq!(videos(&dir.join("made")), ["my video.mp4"]);
     assert!(videos(&dir).is_empty());
     assert!(!tool(&dir, &args).0);
-    good(&["out=made/my video.mp4", "song.m4a", "--draft", "--force"]);
+    good(&dir, &["out=made/my video.mp4", "song.m4a", "--draft", "--force"]);
     // Without `out`, one song replaces its video.
-    good(&["song.m4a", "--draft"]);
-    good(&["song.m4a", "--draft"]);
+    good(&dir, &["song.m4a", "--draft"]);
+    good(&dir, &["song.m4a", "--draft"]);
     assert_eq!(videos(&dir), ["song-ring-draft.mp4"]);
 }

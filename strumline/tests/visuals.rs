@@ -1,9 +1,9 @@
 mod common;
-use common::{same_as_sketch, strums, timing};
+use common::{figure, same_as_sketch, strums, timing};
 use strumline::circles::Circles;
 use strumline::curl::Curl;
 use strumline::draw::Scene;
-use strumline::fern::Fern;
+use strumline::timing::Timing;
 use strumline::unfurl::Unfurl;
 use strumline::video::{DRAFT, picture};
 
@@ -95,14 +95,9 @@ fn flowers_take_about_23_seconds() {
     }
 }
 
-/// All four visuals of one song.
-fn all(song: &strumline::timing::Timing, turn: f64) -> [Box<dyn Scene>; 4] {
-    [
-        Box::new(Unfurl::from_timing(song, turn)),
-        Box::new(Curl::from_timing(song, turn)),
-        Box::new(Fern::from_timing(song, turn)),
-        Box::new(Circles::from_timing(song, turn)),
-    ]
+/// Four visuals of one song.
+fn all(song: &Timing, turn: f64) -> [Box<dyn Scene>; 4] {
+    ["unfurl", "curl", "fern", "circles"].map(|name| figure(name, song, turn))
 }
 
 #[test]

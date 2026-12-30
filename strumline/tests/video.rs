@@ -1,5 +1,5 @@
 mod common;
-use common::folder;
+use common::{folder, gpu, tool};
 use skia_safe::{Canvas, Color, Color4f};
 use std::process::Command;
 use strumline::audio::{Part, decode, encode_m4a, fade_cuts};
@@ -201,14 +201,10 @@ fn the_same_video_is_never_made_twice_at_once() {
 
 #[test]
 fn a_preview_is_not_a_draft() {
-    let tool = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_strumline")).args(args).output().unwrap();
-    let refused = tool(&["song.mp3", "--visual", "curl", "--preview", "--draft"]);
-    let said = String::from_utf8(refused.stderr).unwrap();
-    assert!(
-        !refused.status.success() && said.contains("--preview") && said.contains("--draft") && said.contains("cannot be used"),
-        "{said}"
-    );
-    let help = String::from_utf8(tool(&["--help"]).stdout).unwrap();
+    let dir = folder("preview");
+    let (worked, _, said) = tool(&dir, &["song.mp3", "--visual", "curl", "--preview", "--draft"]);
+    assert!(!worked && said.contains("--preview") && said.contains("--draft") && said.contains("cannot be used"), "{said}");
+    let help = tool(&dir, &["--help"]).1;
     assert!(help.contains("--preview") && help.contains("Play it in a window instead of making a video"), "{help}");
 }
 
@@ -244,8 +240,8 @@ fn flicker_counts_flashes() {
 #[test]
 fn a_stopped_scene_leaves_nothing() {
     use strumline::film::Film;
-    use strumline::stage::{Place, Stage, gpu::Gpu, layout::Wish};
-    if Gpu::new().is_err() {
+    use strumline::stage::{Place, Stage, layout::Wish};
+    if gpu().is_none() {
         return;
     }
     /// Does something unexpected one second in.
@@ -278,8 +274,8 @@ fn a_stopped_scene_leaves_nothing() {
 
 #[test]
 fn a_scene_is_saved_like_the_approved_clips() {
-    use strumline::stage::{Place, Stage, gpu::Gpu, layout::Wish};
-    if Gpu::new().is_err() {
+    use strumline::stage::{Place, Stage, layout::Wish};
+    if gpu().is_none() {
         return;
     }
     let out = folder("grain").join("video.mp4");

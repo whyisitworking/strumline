@@ -112,19 +112,6 @@ fn clicks_start_on_the_strum_and_never_clip() {
     assert!(loud.iter().all(|s| s.abs() <= 1.0) && loud.iter().filter(|s| **s >= 0.9999).count() <= 1, "not cut off");
 }
 
-fn wav(file: &Path, samples: &[f32]) {
-    let data: Vec<u8> = samples.iter().flat_map(|s| ((s * 32767.0) as i16).to_le_bytes()).collect();
-    let mut out = b"RIFF".to_vec();
-    out.extend((36 + data.len() as u32).to_le_bytes());
-    out.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
-    out.extend(22_050u32.to_le_bytes());
-    out.extend(44_100u32.to_le_bytes());
-    out.extend(b"\x02\0\x10\0data");
-    out.extend((data.len() as u32).to_le_bytes());
-    out.extend(data);
-    std::fs::write(file, out).unwrap();
-}
-
 #[test]
 fn a_replaced_song_of_the_same_size_is_noticed() {
     let dir = folder("same-size");

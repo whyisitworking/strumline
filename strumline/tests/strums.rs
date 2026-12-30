@@ -70,8 +70,7 @@ fn the_test_song_matches_the_approved_timings() {
         return;
     }
     let samples = decode(&song, 22_050, 1, &Part::default()).unwrap();
-    let notes: serde_json::Value = serde_json::from_str(include_str!("notes.json")).unwrap();
-    let wanted: Vec<f64> = notes["strum"].as_array().unwrap().iter().map(|s| s[0].as_f64().unwrap()).collect();
+    let wanted: Vec<f64> = approved_song().strums.iter().map(|s| s.0).collect();
     let beat = find_beat(&samples);
     println!("{beat:?}");
     let s = find_strums(&samples, beat);

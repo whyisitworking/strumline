@@ -1,6 +1,5 @@
 mod common;
-use common::{folder, strums, timing};
-use skia_safe::{Canvas, Color, Color4f, Paint, Rect};
+use common::{Block, average, difference, folder, gpu, strums, timing};
 use std::path::Path;
 use std::process::Command;
 use strumline::draw::Scene;
@@ -8,7 +7,6 @@ use strumline::fern::Fern;
 use strumline::film::Film;
 use strumline::ring::Ring;
 use strumline::show::{InScene, OnBlack};
-use strumline::stage::gpu::Gpu;
 use strumline::stage::layout::{Page, Wish};
 use strumline::stage::survey::Survey;
 use strumline::stage::{Actor, Place, Stage};
@@ -18,32 +16,6 @@ use strumline::video::{SOUND_RATE, Size, catch_stop, draw_pictures, save, stoppe
 const SMALL: Size = Size { width: 640, height: 360, fps: 30 };
 const TALL: Size = Size { width: 270, height: 480, fps: 30 };
 
-fn gpu() -> bool {
-    Gpu::new().map_err(|why| println!("skipped: no usable graphics chip ({why})")).is_ok()
-}
-
-/// A rectangle on black, in the units of the figures, between two moments of its own song.
-struct Block {
-    place: Rect,
-    from: f64,
-    until: f64,
-}
-
-impl Block {
-    fn new(left: f32, top: f32, right: f32, bottom: f32) -> Block {
-        Block { place: Rect::from_ltrb(left, top, right, bottom), from: -1e9, until: 1e9 }
-    }
-}
-
-impl Scene for Block {
-    fn draw(&self, canvas: &Canvas, t: f64) {
-        canvas.clear(Color::BLACK);
-        if t >= self.from - 1e-6 && t < self.until - 1e-6 {
-            canvas.draw_rect(self.place, &Paint::new(Color4f::new(1.0, 1.0, 1.0, 1.0), None));
-        }
-    }
-}
-
 /// Songs of 4 s each, with joins of 2 s.
 fn songs(number: usize) -> Timeline {
     let songs: Vec<Song> = (0..number).map(|i| Song { name: format!("song {i}"), end: 4.0, join: 2.0 }).collect();
@@ -52,14 +24,6 @@ fn songs(number: usize) -> Timeline {
 
 /// The first join is from 3 s to 5 s.
 const MIDDLE: f64 = 4.0;
-
-fn difference(a: &[u8], b: &[u8]) -> f64 {
-    a.iter().zip(b).map(|(a, b)| a.abs_diff(*b) as f64).sum::<f64>() / (a.len() * 3 / 4) as f64
-}
-
-fn average(picture: &[u8]) -> f64 {
-    picture.chunks_exact(4).flat_map(|p| &p[..3]).map(|v| *v as f64).sum::<f64>() / (picture.len() * 3 / 4) as f64
-}
 
 #[test]
 fn one_figure_on_black_is_passed_on_unchanged() {
@@ -105,7 +69,7 @@ fn film<'a>(timeline: &'a Timeline, stage: &'a Stage, actors: &'a [Actor]) -> In
 
 #[test]
 fn one_song_in_a_scene_is_unchanged() {
-    if !gpu() {
+    if gpu().is_none() {
         return;
     }
     let figure = || Box::new(Fern::new(&strums([0.1, 1.0, 2.0, 3.0]), 4.0, 0.0));
@@ -143,7 +107,7 @@ fn the_margin_only_adds_faded_colours_before_and_after() {
 
 #[test]
 fn both_figures_are_seen_in_the_middle_of_a_join() {
-    if !gpu() {
+    if gpu().is_none() {
         return;
     }
     let left = Box::new(Block::new(60.0, 200.0, 200.0, 700.0));
@@ -162,7 +126,7 @@ fn both_figures_are_seen_in_the_middle_of_a_join() {
 
 #[test]
 fn a_join_of_resting_figures_is_calm() {
-    if !gpu() {
+    if gpu().is_none() {
         return;
     }
     let song = |times: [f64; 3]| timing(strums(times), 4.0);
@@ -185,7 +149,7 @@ fn a_join_of_resting_figures_is_calm() {
 
 #[test]
 fn size_moves_the_page_without_a_jump() {
-    if !gpu() {
+    if gpu().is_none() {
         return;
     }
     let block = || Box::new(Block::new(100.0, 200.0, 440.0, 700.0));
@@ -207,7 +171,7 @@ fn size_moves_the_page_without_a_jump() {
 
 #[test]
 fn other_songs_in_the_list_change_nothing() {
-    if !gpu() {
+    if gpu().is_none() {
         return;
     }
     let block = |left: f32| Box::new(Block::new(left, 200.0, left + 100.0, 700.0)) as Box<dyn Scene>;

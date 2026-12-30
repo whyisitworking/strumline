@@ -1,3 +1,4 @@
+mod common;
 use strumline::audio::{Part, decode};
 use strumline::curves::*;
 
@@ -48,13 +49,12 @@ fn choruses_are_fuller_than_quiet_sections() {
         return;
     }
     let e = energy(&decode(&song, 22_050, 1, &Part::default()).unwrap());
-    let notes: serde_json::Value = serde_json::from_str(include_str!("notes.json")).unwrap();
     let (mut full, mut quiet) = (vec![], vec![]);
-    for s in notes["sec"].as_array().unwrap() {
-        let part = &e[(s[1].as_f64().unwrap() * 10.0) as usize..(s[2].as_f64().unwrap() * 10.0) as usize];
+    for (name, from, to) in common::approved_song().parts {
+        let part = &e[(from * 10.0) as usize..(to * 10.0) as usize];
         let mean = part.iter().sum::<f32>() / part.len() as f32;
-        println!("{} {:.0}s {mean:.2}", s[0], s[1].as_f64().unwrap());
-        match s[0].as_str().unwrap() {
+        println!("{name} {from:.0}s {mean:.2}");
+        match name.as_str() {
             "chorus" => full.push(mean),
             "verse" => {}
             _ => quiet.push(mean),

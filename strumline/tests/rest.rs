@@ -1,21 +1,14 @@
 //! In a playlist a figure is also seen before its song starts and after it ends. There it rests.
 mod common;
-use common::{strums, timing};
-use strumline::circles::Circles;
-use strumline::curl::Curl;
+use common::{FIGURES, average, difference, figure, strums, timing};
 use strumline::draw::{Pulse, Scene};
-use strumline::fern::Fern;
-use strumline::one_line::OneLine;
-use strumline::ring::Ring;
 use strumline::spectrum::frame_rate;
 use strumline::timing::Timing;
-use strumline::unfurl::Unfurl;
 use strumline::video::{DRAFT, picture};
 
 /// The last strum falls just before the end.
 const END: f64 = 19.82;
 const FRAME: f64 = 1.0 / 60.0;
-const NAMES: [&str; 6] = ["unfurl", "curl", "fern", "circles", "ring", "one line"];
 
 /// Strums from the very first moment to the very last.
 fn times() -> impl Iterator<Item = f64> {
@@ -32,23 +25,12 @@ fn song(pitch: f32, steady: bool) -> Timing {
     song
 }
 
-fn figure(name: &str, song: &Timing) -> Box<dyn Scene> {
-    match name {
-        "unfurl" => Box::new(Unfurl::from_timing(song, 0.0)),
-        "curl" => Box::new(Curl::from_timing(song, 0.0)),
-        "fern" => Box::new(Fern::from_timing(song, 0.0)),
-        "circles" => Box::new(Circles::from_timing(song, 0.0)),
-        "ring" => Box::new(Ring::from_timing(song, 0.0)),
-        _ => Box::new(OneLine::from_timing(song, 0.0).unwrap()),
-    }
-}
-
 /// Runs `test` on every figure of the loud song, all at once.
 fn every_figure(steady: bool, test: impl Fn(&str, &dyn Scene) + Sync) {
     std::thread::scope(|scope| {
-        for name in NAMES {
+        for name in FIGURES {
             let test = &test;
-            scope.spawn(move || test(name, &*figure(name, &song(1.0, steady))));
+            scope.spawn(move || test(name, &*figure(name, &song(1.0, steady), 0.0)));
         }
     });
 }
@@ -57,23 +39,13 @@ fn frames(scene: &dyn Scene, from: f64, count: usize) -> impl Iterator<Item = Ve
     (0..count).map(move |i| picture(scene, from + i as f64 * FRAME, DRAFT))
 }
 
-/// How bright a picture is on average. Every fourth byte is not a colour.
-fn light(a: &[u8]) -> f64 {
-    a.chunks_exact(4).flat_map(|p| &p[..3]).map(|v| *v as f64).sum::<f64>() / (a.len() * 3 / 4) as f64
-}
-
-/// How much two pictures differ on average.
-fn change(a: &[u8], b: &[u8]) -> f64 {
-    a.iter().zip(b).map(|(a, b)| a.abs_diff(*b) as f64).sum::<f64>() / (a.len() * 3 / 4) as f64
-}
-
 /// The largest change from one picture to the next.
 fn fastest(pictures: impl Iterator<Item = Vec<u8>>) -> f64 {
     let mut before: Option<Vec<u8>> = None;
     let mut most = 0.0f64;
     for p in pictures {
         if let Some(b) = &before {
-            most = most.max(change(b, &p));
+            most = most.max(difference(b, &p));
         }
         before = Some(p);
     }
@@ -99,7 +71,7 @@ fn the_end_is_no_blink() {
     // With the sound held steady, the step into the rest is no larger than the steps of the song before it.
     every_figure(true, |name, scene| {
         let inside = fastest(frames(scene, END - 61.0 * FRAME, 61));
-        let step = change(&picture(scene, END - FRAME, DRAFT), &picture(scene, END, DRAFT));
+        let step = difference(&picture(scene, END - FRAME, DRAFT), &picture(scene, END, DRAFT));
         println!("{name}: {step:.3} into the rest, at most {inside:.3} in the last second");
         assert!(step <= inside * 1.2, "{name}: {step}, and {inside} inside");
     });
@@ -108,8 +80,8 @@ fn the_end_is_no_blink() {
 #[test]
 fn before_the_start_it_is_no_brighter_than_at_the_start() {
     every_figure(false, |name, scene| {
-        let start = light(&picture(scene, 0.0, DRAFT));
-        let most = (0..=50).map(|i| light(&picture(scene, -5.0 + i as f64 * 0.099, DRAFT))).fold(0.0, f64::max);
+        let start = average(&picture(scene, 0.0, DRAFT));
+        let most = (0..=50).map(|i| average(&picture(scene, -5.0 + i as f64 * 0.099, DRAFT))).fold(0.0, f64::max);
         println!("{name}: light {most:.3} before, {start:.3} at the start");
         assert!(most <= start * 1.01, "{name}: {most} before, {start} at the start");
         assert!(most > 0.05, "{name} is black before the start: {most}");
@@ -119,8 +91,8 @@ fn before_the_start_it_is_no_brighter_than_at_the_start() {
 #[test]
 fn three_seconds_after_the_end_it_holds() {
     every_figure(false, |name, scene| {
-        let [soon, later] = [3.0, 5.0].map(|d| light(&picture(scene, END + d, DRAFT)));
-        let moving = change(&picture(scene, END + 3.0, DRAFT), &picture(scene, END + 3.0 + FRAME, DRAFT));
+        let [soon, later] = [3.0, 5.0].map(|d| average(&picture(scene, END + d, DRAFT)));
+        let moving = difference(&picture(scene, END + 3.0, DRAFT), &picture(scene, END + 3.0 + FRAME, DRAFT));
         println!("{name}: light {soon:.3} then {later:.3}, {moving:.4} between frames");
         assert!((later - soon).abs() < soon * 0.05, "{name}: {soon} becomes {later}");
         assert!(moving < 0.5, "{name}: still moving by {moving}");
@@ -129,9 +101,9 @@ fn three_seconds_after_the_end_it_holds() {
 
 #[test]
 fn the_rings_bars_rest_outside_the_song() {
-    let (loud, silent) = (figure("ring", &song(1.0, false)), figure("ring", &song(0.0, false)));
+    let (loud, silent) = (figure("ring", &song(1.0, false), 0.0), figure("ring", &song(0.0, false), 0.0));
     for (t, most) in [(-5.0, 0.0), (-FRAME, 0.0), (END + 4.0, 0.01)] {
-        let off = change(&picture(&*loud, t, DRAFT), &picture(&*silent, t, DRAFT));
+        let off = difference(&picture(&*loud, t, DRAFT), &picture(&*silent, t, DRAFT));
         assert!(off <= most, "at {t} s the bars still stand: {off}");
     }
 }

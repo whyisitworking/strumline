@@ -1,10 +1,8 @@
 //! Figures on black in a frame of any shape.
 mod common;
-use common::{approved_on, same_as};
+use common::{FIGURES, approved_on, same_as};
 use strumline::draw::Page;
 use strumline::video::{DRAFT, Size, picture};
-
-const FIGURES: [&str; 6] = ["unfurl", "curl", "fern", "circles", "ring", "one-line"];
 
 fn size(width: i32, height: i32) -> Size {
     Size { width, height, fps: 60 }
