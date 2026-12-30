@@ -1,10 +1,24 @@
 # Songs and videos stay out of the repository.
 *.mp3
 *.m4a
+*.aac
 *.wav
+*.flac
+*.aif
+*.aiff
+*.ogg
+*.opus
+*.wma
 *.mp4
 *.mov
-listening/
+
+# What strumline saves next to the songs.
+*.timing.json*
+*.playlist
+*.playlist.*
+*.parts/
+*.part
+*.part.*
 
 target/
 __pycache__/
