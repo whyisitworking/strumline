@@ -3,6 +3,7 @@ mod desert;
 mod forest;
 pub mod gpu;
 mod hall;
+mod lake;
 pub mod layout;
 mod noise;
 mod plates;
@@ -27,7 +28,7 @@ const BREATH: f64 = 40.0;
 /// How strong the grain is, and how many pictures of it there are, 30 in a second.
 const GRAIN: f32 = 0.0085;
 const GRAINS: u64 = 7;
-/// How fast the two layers of mist move, in units a second, and how wide they are before they start again.
+/// How fast the two layers of mist move in most scenes, in units a second, and how wide they are before they start again.
 const MIST: [f64; 2] = [16.0, -9.0];
 const MIST_WIDTH: f64 = 2880.0;
 /// How many times brighter than its light a scene can get. Songs that are silent for most of the part would flash without this.
@@ -163,6 +164,11 @@ struct Tools {
     dark: Texture,
 }
 
+/// How far the two layers of mist have moved. They start again after their width, so that the numbers stay small.
+fn drift(speeds: [f64; 2], t: f64) -> [f32; 2] {
+    speeds.map(|speed| (speed * t).rem_euclid(MIST_WIDTH) as f32)
+}
+
 fn scene_shader(gpu: &Gpu, name: &str, wgsl: &str) -> Shader {
     gpu.shader(name, &[include_str!("common.wgsl"), wgsl].concat())
 }
@@ -203,6 +209,7 @@ impl Stage {
         let (files, rules, prepare): (_, _, Prepare) = match place {
             Place::Hall => (hall::FILES, hall::RULES, prepare::<hall::Hall>),
             Place::Forest => (forest::FILES, forest::RULES, prepare::<forest::Forest>),
+            Place::Lake => (lake::FILES, lake::RULES, prepare::<lake::Lake>),
             Place::Desert => (desert::FILES, desert::RULES, prepare::<desert::Desert>),
             other => bail!("The scene {other:?} is not built yet"),
         };
@@ -274,7 +281,7 @@ impl Stage {
             high: (h as f64 / window.scale) as f32,
             scale: window.scale as f32,
             push: self.push(t) as f32,
-            mist: MIST.map(|speed| (speed * t).rem_euclid(MIST_WIDTH) as f32),
+            mist: drift(MIST, t),
         };
         // The figures are drawn before the graphics chip is asked for anything.
         let drawn = page.width.ceil().clamp(DRAWN, DRAWN_MOST) as i32;

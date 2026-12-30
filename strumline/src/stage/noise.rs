@@ -71,15 +71,20 @@ impl Noise {
     }
 }
 
-/// The two layers of mist, side by side in one picture.
-pub fn mist(gpu: &Gpu) -> Result<Texture> {
-    let mist: Mist = serde_json::from_str(include_str!("../../scenes/mist.json"))?;
-    let (width, height) = (mist.first.width as u32, mist.first.height as u32);
+/// Two noises of the same size in one texture.
+pub fn pair(gpu: &Gpu, noises: [&Noise; 2]) -> Texture {
+    let (width, height) = (noises[0].width as u32, noises[0].height as u32);
     let [first, second] = std::thread::scope(|scope| {
-        [&mist.first, &mist.second].map(|noise| scope.spawn(|| noise.picture())).map(|layer| layer.join().expect("noise is only maths"))
+        noises.map(|noise| scope.spawn(|| noise.picture())).map(|layer| layer.join().expect("noise is only maths"))
     });
     let both: Vec<[f32; 2]> = first.into_iter().zip(second).map(|(a, b)| [a, b]).collect();
     let texture = gpu.keep(width, height, 0, TextureFormat::Rg32Float);
     gpu.fill(&texture, bytemuck::cast_slice(&both));
-    Ok(texture)
+    texture
+}
+
+/// The two layers of mist, side by side in one picture.
+pub fn mist(gpu: &Gpu) -> Result<Texture> {
+    let mist: Mist = serde_json::from_str(include_str!("../../scenes/mist.json"))?;
+    Ok(pair(gpu, [&mist.first, &mist.second]))
 }

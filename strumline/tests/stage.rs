@@ -207,6 +207,29 @@ fn the_desert_looks_as_approved() {
 }
 
 #[test]
+fn the_lake_looks_as_approved() {
+    like_reference(Place::Lake, "ring", "lake", 1.5);
+}
+
+#[test]
+fn the_water_moves_smoothly() {
+    if gpu().is_none() {
+        return;
+    }
+    let stage = stage(Place::Lake, Box::new(Block { place: Rect::from_ltrb(100.0, 200.0, 440.0, 700.0), until: 1e9 }), 30.0);
+    // Three hours is where numbers of 32 bits become too coarse for time.
+    let changes = [1.0, 100.0, 3.0 * 3600.0].map(|t| {
+        let [before, after] = [t, t + 1.0 / 60.0].map(|t| stage.picture(t, APPROVED));
+        let lower = before.len() / 2..;
+        let sum: f64 = before[lower.clone()].iter().zip(&after[lower]).map(|(a, b)| a.abs_diff(*b) as f64).sum();
+        sum / (before.len() / 2) as f64
+    });
+    println!("change from one picture to the next: {changes:.3?}");
+    assert!(changes.iter().all(|c| *c > 0.02 && *c < 3.0), "{changes:?}");
+    assert!((changes[2] / changes[0] - 1.0).abs() < 0.5, "the water moves differently after three hours: {changes:?}");
+}
+
+#[test]
 fn order_does_not_matter() {
     if gpu().is_none() {
         return;
