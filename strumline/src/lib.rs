@@ -21,6 +21,7 @@ pub mod pick;
 pub mod playlist;
 pub mod preview;
 pub mod ring;
+pub mod screen;
 pub mod show;
 pub mod spectrum;
 pub mod stage;

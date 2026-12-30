@@ -15,12 +15,17 @@ const PEAK: f32 = 1000.0;
 const FROM: f32 = 0.25;
 const LIFT: f32 = 3.0;
 
-/// A film whose `picture` gives 16-bit floats.
+/// A film whose `picture` is for a window: 16-bit floats of light, where 1 is the white of the screen.
 pub struct Bright<'a>(pub Box<dyn Film + 'a>);
 
 impl Film for Bright<'_> {
     fn picture(&self, t: f64, size: Size) -> Vec<u8> {
-        bytemuck::cast_slice(&self.0.light(t, size)).to_vec()
+        let mut light = self.0.light(t, size);
+        for p in light.chunks_exact_mut(4) {
+            let colours = lifted([p[0], p[1], p[2]].map(|v| LIGHT[v as usize])).map(half);
+            p[..3].copy_from_slice(&colours);
+        }
+        bytemuck::cast_slice(&light).to_vec()
     }
 
     fn light(&self, t: f64, size: Size) -> Vec<u16> {
@@ -38,6 +43,9 @@ impl Film for Bright<'_> {
 
 /// What a 16-bit float stands for.
 pub static VALUES: LazyLock<Vec<f32>> = LazyLock::new(|| (0..=u16::MAX).map(wide).collect());
+
+/// The light of each, for the values that are as on the screen.
+static LIGHT: LazyLock<Vec<f32>> = LazyLock::new(|| VALUES.iter().map(|v| v.max(0.0).powf(2.2)).collect());
 
 fn wide(half: u16) -> f32 {
     let (sign, power, rest) = (half >> 15, (half >> 10 & 31) as i32, (half & 1023) as f32);
@@ -81,7 +89,6 @@ pub fn ordinary(light: &[u16]) -> Vec<u8> {
 
 /// For a video: 16-bit red, green and blue in the colours of BT.2020 and the brightness curve PQ.
 pub fn encoded(light: &[u16]) -> Vec<u8> {
-    static LIGHT: LazyLock<Vec<f32>> = LazyLock::new(|| VALUES.iter().map(|v| v.max(0.0).powf(2.2)).collect());
     // By the first bits of a 32-bit float from 0 to 1.
     static CURVE: LazyLock<Vec<u16>> =
         LazyLock::new(|| (0..=1f32.to_bits() >> 12).map(|i| (pq(f32::from_bits(i << 12)) * 65535.0).round() as u16).collect());

@@ -86,6 +86,15 @@ Choose one with `scene=`. Any figure works in any scene.
 
 You cannot add your own scenes for now.
 
+## HDR
+
+```bash
+strumline hdr=on song.mp3 visual=ring scene=lake             # save song-ring-lake-hdr.mp4
+strumline hdr=on song.mp3 visual=ring scene=lake --preview   # play it live, on a screen with HDR
+```
+
+The bright cores of the lines then shine up to about five times as bright as white, and keep their colour. The video is HDR10: H.265 with 10 bits. Without `hdr=on`, videos are made for every screen.
+
 ## Several songs in one video
 
 Give the songs in order. Each can have its own figure and colours, and the figures change smoothly from one song to the next in the same scene.
@@ -116,8 +125,9 @@ Then run `strumline "Night songs.playlist" --force`, where `--force` replaces th
 | `strums=guitar.wav` | Find the strums in a separate track of the same song |
 | `out=evening.mp4` | Where to save the video. Stands before the first song |
 | `width=1920 height=1080` | The size of the video, on black or in a scene. Stands before the first song |
+| `hdr=on` | Light brighter than white, for screens that can show it. Stands before the first song |
 
-`join`, `part` and `strums` can also stand before the first song. `part`, `strums`, `out`, `width` and `height` work for a single song too. Without a size, videos on black are 1080 × 1920 and those in a scene 1920 × 1080.
+`join`, `part` and `strums` can also stand before the first song. `part`, `strums`, `out`, `width`, `height` and `hdr` work for a single song too. Without a size, videos on black are 1080 × 1920 and those in a scene 1920 × 1080.
 
 Add `--check` to see the times, figures and colours without drawing. Finished pieces are kept in a folder ending in `.parts`, which you can delete at any time.
 

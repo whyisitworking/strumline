@@ -38,6 +38,7 @@ Settings are written `name=value`, options start with `--`:
 | `--preview` | Play it live in a window for the user |
 | `part=0:40-1:20` | Only this part. `part=0:40-end` goes to the end |
 | `size=1.2` | Figure a fifth larger, in a scene. `x=` and `y=` (0 to 1) move its middle |
+| `hdr=on` | Before the song. Light brighter than white, for HDR screens. Only when the user wants HDR |
 | `fps=30`, `width=1920 height=1080`, `out=FILE` | Before the song. Normally 60 frames a second |
 
 `strumline --help` lists the rest. If something is written wrongly, the message says how to write it.

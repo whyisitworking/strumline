@@ -12,7 +12,7 @@ pub trait Film: Sync {
         self.picture(t, size).chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], 255].map(|v| half(v as f32 / 255.0))).collect()
     }
 
-    /// Whether `picture` gives what `light` gives, as bytes.
+    /// Whether this is HDR, see `Bright`.
     fn is_bright(&self) -> bool {
         false
     }

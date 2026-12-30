@@ -1,15 +1,21 @@
 //! Plays a film with its song in a window.
 use crate::film::Film;
-use crate::painter::{Painter, Picture};
+use crate::painter::Painter;
+use crate::screen::Screen;
 use crate::transport::Transport;
 use crate::video::Size;
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Error, Result};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{ErrorKind, OutputCallbackInfo, Stream};
-use minifb::{InputCallback, Key, ScaleMode, Window, WindowOptions};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::WindowEvent;
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{Key, NamedKey};
+use winit::window::{Window, WindowId};
 
 /// The most a window takes at first, in points. That is small enough for a laptop screen.
 const LARGEST: (f64, f64) = (960.0, 864.0);
@@ -17,6 +23,8 @@ const LARGEST: (f64, f64) = (960.0, 864.0);
 const JUMP: f64 = 5.0;
 /// How long to look for a sound device after one went away. Changing over takes a moment.
 const PATIENCE: Duration = Duration::from_secs(3);
+/// The window has its new size when it did not change for this long.
+const SETTLED: Duration = Duration::from_millis(120);
 const NO_SOUND: &str = "There is no sound device to play on";
 
 /// What the sound device and the window share.
@@ -73,63 +81,12 @@ impl Speaker {
         stream.play().context(NO_SOUND)?;
         Ok(Speaker { _stream: stream, changed })
     }
-
-    /// Moves to the device that is the default now, and carries on from the same moment.
-    fn reopen(self, player: &Shared, window: &mut Window, sound_at: &impl Fn(u32) -> Result<Vec<f32>>) -> Result<Speaker> {
-        let was_playing = {
-            let mut player = lock(player);
-            let since_fill = player.filled.elapsed().as_secs_f64();
-            let was_playing = player.transport.is_playing();
-            if was_playing {
-                player.transport.hold(since_fill);
-            }
-            was_playing
-        };
-        drop(self);
-        let start = Instant::now();
-        let speaker = loop {
-            match Speaker::open(player, sound_at) {
-                // The window must go on: macOS tells about new devices on the thread that serves it.
-                Err(_) if start.elapsed() < PATIENCE && window.is_open() => {
-                    window.update();
-                    std::thread::sleep(Duration::from_millis(50));
-                }
-                done => break done?,
-            }
-        };
-        if was_playing {
-            lock(player).transport.toggle();
-        }
-        Ok(speaker)
-    }
 }
 
-/// Passes on each key once when it goes down, however short the press and however long it is held.
-struct Keys {
-    down: Vec<Key>,
-    tell: Sender<Key>,
-}
-
-impl InputCallback for Keys {
-    fn add_char(&mut self, _: u32) {}
-
-    fn set_key_state(&mut self, key: Key, down: bool) {
-        if !down {
-            self.down.retain(|k| *k != key);
-        } else if !self.down.contains(&key) {
-            self.down.push(key);
-            let _ = self.tell.send(key);
-        }
-    }
-}
-
-/// The size of the pictures for a window of this many points. The window library scales without smoothing, so each
-/// pixel of a picture should be one of the screen: a laptop has two for each point. A window too tall for a laptop is
-/// on an ordinary screen, which has one.
-pub fn fitting(points: (usize, usize), video: Size) -> Size {
+/// The size of the pictures for a window of this many pixels: one for each, but not more than the video has.
+pub fn fitting(pixels: (usize, usize), video: Size) -> Size {
     let (wide, high) = (video.width as usize, video.height as usize);
-    let width = points.0.min(points.1 * wide / high).max(1) as i32;
-    let width = if width * 2 <= video.width { width * 2 } else { width.min(video.width) };
+    let width = pixels.0.min(pixels.1 * wide / high).clamp(1, wide) as i32;
     Size { width, height: ((width as f64 * high as f64 / wide as f64).round() as i32).max(1), ..video }
 }
 
@@ -147,55 +104,175 @@ pub fn play(film: &(impl Film + ?Sized), end: f64, size: Size, title: &str, soun
         sound.resize((end * rate as f64).round() as usize * 2, 0.0);
         Ok(sound)
     };
+    let events = EventLoop::new().context("Could not open a window")?;
     // `open` sees that this is no real rate, and gets the sound.
     let player = Arc::new(Mutex::new(Player { transport: Transport::new(vec![], 1), rate: 0, filled: Instant::now() }));
-    let options = WindowOptions { resize: true, scale_mode: ScaleMode::AspectRatioStretch, ..WindowOptions::default() };
     let (wide, high) = window(size);
-    let mut window = Window::new(title, wide, high, options).map_err(|e| anyhow!("Could not open a window ({e})"))?;
-    // Twice as often as there are pictures: the pause between looks is always a little too long.
-    window.set_target_fps(120);
-    let (tell, keys) = channel();
-    window.set_input_callback(Box::new(Keys { down: vec![], tell }));
-    println!("Space: pause or play   Left and Right: jump 5 seconds   Esc: close");
+    Painter::run(film, end, fitting((wide, high), size), |painter| {
+        let mut show = Show {
+            painter,
+            player,
+            sound_at: &sound_at,
+            title,
+            size,
+            bright: film.is_bright(),
+            open: None,
+            speaker: None,
+            lost: None,
+            resized: None,
+            trouble: None,
+        };
+        events.run_app(&mut show).context("Could not open a window")?;
+        show.trouble.map_or(Ok(()), Err)
+    })
+}
 
-    let bad = |e| anyhow!("Could not draw in the window ({e})");
-    window.update_with_buffer(&vec![0; wide * high], wide, high).map_err(bad)?;
-    let mut points = window.get_size();
+/// A sound device that went away: since when, when to look for another, and whether the song was playing.
+struct Lost {
+    since: Instant,
+    again: Instant,
+    playing: bool,
+}
 
-    Painter::run(film, end, fitting(points, size), |painter| {
-        let mut speaker = Speaker::open(&player, &sound_at)?;
-        while window.is_open() {
-            if speaker.changed.try_recv().is_ok() {
-                speaker = speaker.reopen(&player, &mut window, &sound_at)?;
-                painter.jumped(heard(&player));
+/// The window while it is open.
+struct Show<'a, S> {
+    painter: &'a Painter,
+    player: Shared,
+    sound_at: &'a S,
+    title: &'a str,
+    size: Size,
+    bright: bool,
+    open: Option<(Arc<Window>, Screen)>,
+    speaker: Option<Speaker>,
+    lost: Option<Lost>,
+    /// When the window last got another size. Maximizing sends dozens of them.
+    resized: Option<Instant>,
+    trouble: Option<Error>,
+}
+
+impl<S: Fn(u32) -> Result<Vec<f32>>> Show<'_, S> {
+    fn start(&mut self, events: &ActiveEventLoop) -> Result<()> {
+        let (wide, high) = window(self.size);
+        let look = Window::default_attributes().with_title(self.title).with_inner_size(LogicalSize::new(wide as f64, high as f64));
+        let window = Arc::new(events.create_window(look).context("Could not open a window")?);
+        let screen = Screen::new(window.clone(), self.bright)?;
+        self.open = Some((window, screen));
+        self.fit();
+        self.speaker = Some(Speaker::open(&self.player, self.sound_at)?);
+        println!("Space: pause or play   Left and Right: jump 5 seconds   Esc: close");
+        Ok(())
+    }
+
+    /// Asks for pictures of the size of the window.
+    fn fit(&mut self) {
+        if let Some((window, _)) = &self.open {
+            let pixels = window.inner_size();
+            self.painter.resized(fitting((pixels.width as usize, pixels.height as usize), self.size), heard(&self.player));
+        }
+    }
+
+    fn press(&mut self, key: NamedKey, events: &ActiveEventLoop) {
+        let before = heard(&self.player);
+        match key {
+            NamedKey::Escape => return events.exit(),
+            // While there is no device, this says whether to play once there is.
+            NamedKey::Space if self.lost.is_some() => {
+                self.lost.iter_mut().for_each(|lost| lost.playing = !lost.playing);
+                return;
             }
-            for key in keys.try_iter() {
-                let before = heard(&player);
-                match key {
-                    Key::Escape => return Ok(()),
-                    Key::Space => lock(&player).transport.toggle(),
-                    Key::Left => lock(&player).transport.jump(-JUMP),
-                    Key::Right => lock(&player).transport.jump(JUMP),
-                    _ => continue,
+            NamedKey::Space => lock(&self.player).transport.toggle(),
+            NamedKey::ArrowLeft => lock(&self.player).transport.jump(-JUMP),
+            NamedKey::ArrowRight => lock(&self.player).transport.jump(JUMP),
+            _ => return,
+        }
+        let now = heard(&self.player);
+        // Playing on needs nothing new. A pause needs the picture of its own moment.
+        if key != NamedKey::Space || now < before || !lock(&self.player).transport.is_playing() {
+            self.painter.jumped(now);
+        }
+    }
+
+    /// Moves to the device that is the default now, and carries on from the same moment.
+    fn mind_speaker(&mut self) -> Result<()> {
+        if self.speaker.as_ref().is_some_and(|speaker| speaker.changed.try_recv().is_ok()) {
+            let mut player = lock(&self.player);
+            let since_fill = player.filled.elapsed().as_secs_f64();
+            let playing = player.transport.is_playing();
+            if playing {
+                player.transport.hold(since_fill);
+            }
+            drop(player);
+            self.speaker = None;
+            self.lost = Some(Lost { since: Instant::now(), again: Instant::now(), playing });
+        }
+        let Some(lost) = &mut self.lost else { return Ok(()) };
+        if Instant::now() < lost.again {
+            return Ok(());
+        }
+        match Speaker::open(&self.player, self.sound_at) {
+            Ok(speaker) => {
+                self.speaker = Some(speaker);
+                if lost.playing {
+                    lock(&self.player).transport.toggle();
                 }
-                let now = heard(&player);
-                // Playing on needs nothing new. A pause needs the picture of its own moment.
-                if key != Key::Space || now < before || !lock(&player).transport.is_playing() {
-                    painter.jumped(now);
-                }
+                self.lost = None;
+                self.painter.jumped(heard(&self.player));
             }
-            if window.get_size() != points {
-                points = window.get_size();
-                painter.resized(fitting(points, size), heard(&player));
-            }
-            // Only new pictures go to the screen: others would queue up and make the next ones late.
-            match painter.show(heard(&player)) {
-                Some(Picture { size, pixels, .. }) => {
-                    window.update_with_buffer(&pixels, size.width as usize, size.height as usize).map_err(bad)?
-                }
-                None => window.update(),
-            }
+            // The window goes on meanwhile: macOS tells about new devices on the thread that serves it.
+            Err(_) if lost.since.elapsed() < PATIENCE => lost.again = Instant::now() + Duration::from_millis(50),
+            Err(e) => return Err(e),
         }
         Ok(())
-    })
+    }
+}
+
+impl<S: Fn(u32) -> Result<Vec<f32>>> ApplicationHandler for Show<'_, S> {
+    fn resumed(&mut self, events: &ActiveEventLoop) {
+        if self.open.is_none()
+            && let Err(e) = self.start(events)
+        {
+            self.trouble = Some(e);
+            events.exit();
+        }
+    }
+
+    fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => events.exit(),
+            WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() && !event.repeat => {
+                if let Key::Named(key) = event.logical_key {
+                    self.press(key, events);
+                }
+            }
+            WindowEvent::Resized(size) => {
+                if let Some((_, screen)) = &mut self.open {
+                    screen.resize(size.width, size.height);
+                }
+                self.resized = Some(Instant::now());
+            }
+            WindowEvent::RedrawRequested | WindowEvent::Occluded(false) => {
+                if let Some((_, screen)) = &mut self.open {
+                    screen.draw();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        if let Err(e) = self.mind_speaker() {
+            self.trouble = Some(e);
+            return events.exit();
+        }
+        if self.resized.is_some_and(|when| when.elapsed() > SETTLED) {
+            self.resized = None;
+            self.fit();
+        }
+        // Only new pictures go to the screen: others would queue up and make the next ones late.
+        if let (Some((_, screen)), Some(picture)) = (&mut self.open, self.painter.show(heard(&self.player))) {
+            screen.show(bytemuck::cast_slice(&picture.pixels), picture.size);
+        }
+        // Twice as often as there are pictures: the pause between looks is always a little too long.
+        events.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_secs(1) / 120));
+    }
 }

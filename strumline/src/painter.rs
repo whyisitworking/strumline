@@ -14,7 +14,7 @@ const AHEAD: usize = 12;
 pub struct Picture {
     pub number: usize,
     pub size: Size,
-    /// Row by row, as minifb wants them.
+    /// What the film gives, four bytes in each.
     pub pixels: Vec<u32>,
 }
 
