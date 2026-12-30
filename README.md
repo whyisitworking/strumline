@@ -176,7 +176,7 @@ Options start with `--` and say what to do with the video.
 | `--draft` | Half size and 30 fps, for a quick look |
 | `--still 0:50,1:10` | Save pictures of one song at these times instead of a video |
 | `--check` | Show what would be made, without drawing |
-| `--force` | Replace a video that is already there |
+| `--force` | Replace a video that is already there. Needed with `out=` and for several songs. The video of one song under its normal name is replaced without it |
 
 `strumline --help` lists the rest. Some of them, such as `--visual` and `--from`, do the same as a setting and cannot be used together with settings.
 
@@ -196,6 +196,12 @@ In a scene, strumline also measures flicker, and tells you if too much of the pi
 
 ```bash
 rm -rf ~/.local/bin/strumline ~/.claude/skills/strumline ~/.agents/skills/strumline ~/.cache/strumline ~/.cache/strumline-replaced
+```
+
+If the installer added this line to `~/.zshrc` or `~/.bash_profile`, you can delete it too, unless other programs in `~/.local/bin` need it:
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
 ## Contributing
