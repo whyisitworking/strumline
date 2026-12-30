@@ -23,7 +23,7 @@ use strumline::spectrum::RATE;
 use strumline::stage::{Actor, Place, Stage};
 use strumline::timeline::{Piece, Song, Timeline};
 use strumline::timing::{Timing, beside, fingerprint, listen};
-use strumline::video::{SOUND_RATE, Size, catch_stop, draw_pictures, stopped};
+use strumline::video::{SOUND_RATE, Size, Undrawn, catch_stop, draw_pictures, stopped};
 
 /// Seconds of picture that each figure is looked at before and after its song. No join is longer on one side.
 const MARGIN: f64 = 5.0;
@@ -438,16 +438,16 @@ fn keys(asked: &Asked, plan: &Plan, pieces: &[Piece]) -> Result<Vec<String>> {
     pieces.iter().map(key).collect()
 }
 
-/// The video, and the folder of its pieces. The folder stays the same whatever the video is called.
+/// The video, and the folder of its pieces. The folder stays the same whatever the video is called, and whatever the scenes are:
+/// another scene for one song changes the name of the video, but not the pieces of the other songs.
 fn outputs(asked: &Asked, file: &Path) -> (PathBuf, PathBuf) {
-    let mut name = file.file_stem().unwrap_or_default().to_owned();
-    name.push(label_of_video(asked));
-    let named = |ending: &str| {
-        let mut name = name.clone();
+    let named = |ending: String| {
+        let mut name = file.file_stem().unwrap_or_default().to_owned();
         name.push(ending);
         file.with_file_name(name)
     };
-    (asked.out.clone().unwrap_or_else(|| named(".mp4")), named(".parts"))
+    let video = asked.out.clone().unwrap_or_else(|| named(label_of_video(asked) + ".mp4"));
+    (video, named(asked.shape.clone() + ".parts"))
 }
 
 /// Saves the playlist file with the figures and colours that were picked.
@@ -589,7 +589,10 @@ fn draw_missing(asked: &Asked, plan: &Plan, parts: &Parts, missing: &[(&Piece, &
             let at = match stages.iter().position(|(there, _)| *there == place) {
                 Some(at) => at,
                 None => {
-                    stages.push((place, Stage::empty(place, plan.timeline.frames() as f64 / size.fps as f64, size)?));
+                    let made = Stage::empty(place, plan.timeline.frames() as f64 / size.fps as f64, size);
+                    // Once something was drawn, the size is not what is wrong.
+                    let made = if before > 0 || !stages.is_empty() { made.context(Undrawn)? } else { made? };
+                    stages.push((place, made));
                     stages.len() - 1
                 }
             };

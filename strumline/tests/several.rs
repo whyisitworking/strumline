@@ -192,7 +192,7 @@ fn light_and_haze_are_for_each_song() {
     if gpu().is_none() {
         return;
     }
-    let parts = "several-mood-star-chart-240x240-30fps.parts";
+    let parts = "several-mood-240x240-30fps.parts";
     let small = ["width=240", "height=240", "fps=30", "scene=star-chart", "join=1", "a.wav", "b.wav"];
     assert_eq!(drawn(&dir, parts, &small), (3, 3));
     let list = dir.join("several-mood.playlist");
@@ -386,7 +386,7 @@ fn a_playlist_in_a_scene() {
     let command = ["scene=hall", "width=480", "height=272", "fps=30", "join=1", "a.wav", "b.wav"];
     let said = good(&dir, &command);
     assert!(said.contains("Flicker: at worst"), "{said}");
-    let parts = "several-scene-hall-480x272-30fps.parts";
+    let parts = "several-scene-480x272-30fps.parts";
     assert_eq!(pieces(&dir.join(parts)).len(), 3);
     assert_eq!(probe(&dir.join("several-scene-hall-480x272-30fps.mp4"), "packet=pts").lines().count(), 120);
     // A figure moved in its scene: its song and its join.
@@ -415,21 +415,48 @@ fn each_song_can_have_its_own_scene() {
         return;
     }
 
-    let small = |label: &str| format!("several-places-{label}-240x240-30fps");
+    let video = |label: &str| dir.join(format!("several-places-{label}-240x240-30fps.mp4"));
     let command = |scenes: [&'static str; 4]| {
         let [a, b, c, d] = scenes;
         let all = ["width=240", "height=240", "fps=30", "join=1", "--force"];
         [&all[..4], &["a.wav", a, "b.wav", b, "c.wav", c, "d.wav", d], &all[4..]].concat()
     };
-    let parts = small("mix") + ".parts";
+    let parts = "several-places-240x240-30fps.parts";
     // Four songs and three changes, one of them within a scene.
-    assert_eq!(drawn(&dir, &parts, &command(["scene=hall", "scene=hall", "scene=star-chart", "scene=hall"])), (7, 7));
-    assert_eq!(probe(&dir.join(small("mix") + ".mp4"), "packet=pts").lines().count(), 240);
-    // Another scene for one song: that song and its two changes.
-    assert_eq!(drawn(&dir, &parts, &command(["scene=hall", "scene=star-chart", "scene=star-chart", "scene=hall"])), (3, 7));
-    // When all songs say the same scene, the video is called after it.
-    good(&dir, &command(["scene=star-chart"; 4]));
-    assert!(dir.join(small("star-chart") + ".mp4").is_file(), "{:?}", names(&dir));
+    assert_eq!(drawn(&dir, parts, &command(["scene=hall"; 4])), (7, 7));
+    assert!(video("hall").is_file(), "{:?}", names(&dir));
+    // Another scene for one song: that song and its two changes, also when it is the first to differ.
+    assert_eq!(drawn(&dir, parts, &command(["scene=hall", "scene=hall", "scene=star-chart", "scene=hall"])), (3, 7));
+    assert_eq!(probe(&video("mix"), "packet=pts").lines().count(), 240);
+    let changes = command(["scene=hall", "scene=star-chart", "scene=star-chart", "scene=hall"]);
+    assert_eq!(drawn(&dir, parts, &changes), (3, 7));
+
+    // Any piece that is missing is drawn again as it was, whatever the pieces before it left in memory.
+    let whole = std::fs::read(video("mix")).unwrap();
+    let all: Vec<String> = pieces(&dir.join(parts)).into_iter().collect();
+    for missing in [&all[..1], &all[2..5]] {
+        for piece in missing {
+            std::fs::remove_file(dir.join(parts).join(piece)).unwrap();
+        }
+        assert_eq!(drawn(&dir, parts, &changes), (missing.len(), 7));
+        assert!(std::fs::read(video("mix")).unwrap() == whole, "{missing:?}");
+    }
+}
+
+#[test]
+fn a_short_rest_after_a_change_of_scene_is_drawn_with_it() {
+    if gpu().is_none() {
+        return;
+    }
+    let dir = folder("several-rest");
+    // Of the second song only half a second is left between its changes.
+    for (kind, (name, seconds)) in [("a.wav", 2.0), ("b.wav", 1.5), ("c.wav", 2.0)].into_iter().enumerate() {
+        song(&dir, name, seconds, kind);
+    }
+    let size = ["width=240", "height=240", "fps=30", "join=1"];
+    let songs = ["a.wav", "scene=hall", "b.wav", "scene=star-chart", "c.wav", "scene=hall"];
+    assert_eq!(drawn(&dir, "several-rest-240x240-30fps.parts", &[&size[..], &songs].concat()), (4, 4));
+    assert_eq!(probe(&dir.join("several-rest-mix-240x240-30fps.mp4"), "packet=pts").lines().count(), 165);
 }
 
 #[test]

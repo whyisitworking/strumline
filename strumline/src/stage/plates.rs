@@ -123,12 +123,12 @@ impl Plates {
             }
             let scales = std::array::from_fn(|i| pictures.get(i).map_or(0.0, |p| p.1));
             let numbers = Unpack { part, scales, kind };
-            gpu.work(|frame| frame.run(&tools.unpack, &numbers, &[&raw[0], &raw[1], &raw[2], &raw[3]], output));
+            gpu.work(|frame| frame.run(&tools.unpack, &numbers, &[&raw[0], &raw[1], &raw[2], &raw[3]], output))
         };
 
         let maps_of = [files.mask, files.sky, files.depth].map(|file| read_png(file, width, height).map(|pixels| (pixels, 1.0)));
         let [mask, sky, depth] = maps_of;
-        unpack(&[mask?, sky?, depth?], [PLAIN, PLAIN, LOGARITHM, PLAIN], &maps);
+        unpack(&[mask?, sky?, depth?], [PLAIN, PLAIN, LOGARITHM, PLAIN], &maps)?;
 
         let mut small = vec![];
         let mut waiting: Vec<(Vec<u8>, f32)> = vec![];
@@ -145,13 +145,14 @@ impl Plates {
             waiting.extend(colours.map(|plane| (plane, scale)));
             picture += 1;
             while waiting.len() >= 4 && layer < PATCHES as u32 * 3 / 4 {
-                unpack(&waiting[..4], [THIRD_ROOT; 4], &lights.layer(layer));
+                unpack(&waiting[..4], [THIRD_ROOT; 4], &lights.layer(layer))?;
                 waiting.drain(..4);
                 layer += 1;
             }
+            Ok(())
         })?;
         ensure!(picture == PATCHES + 1, "The scene is damaged: it has {picture} light pictures");
-        unpack(&waiting, [THIRD_ROOT; 4], &faint);
+        unpack(&waiting, [THIRD_ROOT; 4], &faint)?;
         Ok(Plates { lights, faint, maps, small })
     }
 
@@ -192,8 +193,8 @@ fn read_png(file: &[u8], width: usize, height: usize) -> Result<Vec<u8>> {
     })
 }
 
-/// Unpacks a film. `each` gets the three planes of every picture, `length` bytes each.
-fn decode(film: &'static [u8], length: usize, mut each: impl FnMut([Vec<u8>; 3])) -> Result<()> {
+/// Unpacks a film. `each` gets the three planes of every picture, `length` bytes each, until it fails.
+fn decode(film: &'static [u8], length: usize, mut each: impl FnMut([Vec<u8>; 3]) -> Result<()>) -> Result<()> {
     let mut child = start(
         Command::new("ffmpeg")
             .args(["-v", "error", "-i", "-", "-vf"])
@@ -203,20 +204,25 @@ fn decode(film: &'static [u8], length: usize, mut each: impl FnMut([Vec<u8>; 3])
             .stdout(Stdio::piped()),
     )?;
     let (mut give, mut take) = (child.stdin.take().expect("stdin was piped"), child.stdout.take().expect("stdout was piped"));
-    std::thread::scope(|scope| {
+    let taken = std::thread::scope(|scope| {
         scope.spawn(move || give.write_all(film));
-        'pictures: loop {
+        let taken = 'pictures: loop {
             let mut planes = [(); 3].map(|_| vec![0; length]);
             for plane in &mut planes {
                 if take.read_exact(plane).is_err() {
-                    break 'pictures;
+                    break 'pictures Ok(());
                 }
             }
-            each(planes);
-        }
+            if let Err(why) = each(planes) {
+                break Err(why);
+            }
+        };
         drop(take);
+        taken
     });
-    ensure!(child.wait()?.success(), "ffmpeg could not unpack the scene");
+    let done = child.wait()?;
+    taken?;
+    ensure!(done.success(), "ffmpeg could not unpack the scene");
     Ok(())
 }
 

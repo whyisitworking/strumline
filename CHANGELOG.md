@@ -3,6 +3,9 @@
 ## Unreleased
 
 - Three settings for the mood, for one song or for each song of a playlist: `light` for how brightly the figure lights its scene, `haze` for how much mist there is, and `glow` for how much the figure brightens on each strum. At 1, or not written, everything looks as before.
+- Each song of a playlist can have its own scene: `strumline "Song A.wav" scene=lake "Song B.wav" scene=forest`. One place fades softly into the other.
+- When the graphics chip runs out of memory in the middle of a video, `strumline` says so, and keeps the finished pieces of a playlist.
+- The kept pieces of a playlist are in one folder whatever its scenes, such as `Night songs.parts`. Folders from before with a scene in their name, such as `Night songs-lake.parts`, are no longer used and can be deleted.
 
 ## 0.2.0 - 2026-12-30
 

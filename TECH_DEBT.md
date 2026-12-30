@@ -16,7 +16,6 @@ Things that work well enough for now and should be fixed later. Saving videos co
 | 7 | A maximized preview is a little soft | No | 30 December 2026 |
 | 8 | HDR has no tests, and its flicker is measured as on an ordinary screen | Yes, HDR | 30 December 2026 |
 | 9 | Strums are counted for `one-line` before close ones are joined | Yes, the video can stop | 30 December 2026 |
-| 10 | A playlist in a scene can run out of graphics memory after it has started | Yes, the video can stop | 30 December 2026 |
 
 ### 2. Scenes are heavy at the full size of a laptop screen
 - **Where:** `strumline/src/stage/`.
@@ -59,13 +58,9 @@ Things that work well enough for now and should be fixed later. Saving videos co
 - **Matters when:** a song in a playlist has just over 81 strums and some are very close. It passes the check, or `one-line` is picked for it, and the run stops only when that song is drawn.
 - **Fix:** count the joined strums in all three places.
 
-### 10. A playlist in a scene can run out of graphics memory after it has started
-- **Where:** `draw_missing` in `strumline/src/several.rs`, and `Stage::empty` in `strumline/src/stage/mod.rs`, which tries one picture without figures.
-- **Why it matters:** drawing needs more than that: a picture for each figure, two figures during a change, and several threads at once. Past the trial, a lack of memory ends the program without a clear message. Not seen yet, only read in the code. Finished pieces are kept.
-- **Fix:** try a picture with two figures, or report the error while drawing as clearly as in the trial.
-
 ## Fixed
 
 | # | What | When |
 |---|---|---|
 | 1 | The preview shows blocks when maximized | 30 December 2026, "Show HDR in a new preview window" |
+| 10 | A playlist in a scene can run out of graphics memory after it has started | 31 December 2026, "Let each song of a playlist have its own scene" |

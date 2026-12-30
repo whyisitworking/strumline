@@ -113,7 +113,7 @@ strumline hdr=on song.mp3 visual=ring scene=lake --preview   # play it live, on 
 
 ## Several songs in one video
 
-Give the songs in order. Each can have its own figure and colours, and the figures change smoothly from one song to the next in the same scene.
+Give the songs in order. Each can have its own figure and colours, and the figures change smoothly from one song to the next.
 
 ```bash
 cd "Night songs"
@@ -121,6 +121,14 @@ strumline scene=lake "Song A.wav" visual=ring colour=ember "Song B.wav" "Song C.
 ```
 
 This saves `Night songs-lake.mp4` and `Night songs.playlist` next to the songs. Settings before the first song are for all songs, and settings after a song are for that song. A song without a figure or colours gets some that differ from its neighbours'.
+
+Each song can also have its own scene. Where the scene changes, one place fades softly into the other:
+
+```bash
+strumline "Song A.wav" scene=lake "Song B.wav" scene=forest "Song C.wav" scene=forest
+```
+
+With more than one scene, the video is called `Night songs-mix.mp4`. Give every song a scene, or none: black and scenes cannot be mixed in one video.
 
 The playlist file is plain text, and you can change it:
 
@@ -144,7 +152,7 @@ Settings describe the video, and are written `name=value`. With one song, those 
 |---|---|
 | `visual=fern` | The [figure](#figures) |
 | `colour=ember` | A [palette or your own colours](#colours). `colour=original` keeps the figure's own |
-| `scene=lake` | The [scene](#scenes). With several songs, it stands before the first |
+| `scene=lake` | The [scene](#scenes). With several songs, before the first it is for all of them |
 | `size=1.2` | In a scene, how large the figure is. 1 is normal |
 | `x=0.4 y=0.5` | In a scene, where the middle of the figure is: 0 is the left or top edge, 1 the right or bottom |
 | `light=0.6` | In a scene, how brightly the figure lights it, from 0.3 to 2. 1 is normal. The figure itself stays as bright as it is |
