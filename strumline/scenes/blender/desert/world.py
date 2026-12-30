@@ -1,4 +1,4 @@
-"""The Blender world of this scene: dunes, with one person. Run by scripts/render_plates.py, which provides mat, mesh, box, grid, tube and person."""
+"""The Blender world of this scene: dunes, with one person. Run by render_plates.py, which provides mat, mesh, box, grid, tube and person."""
 LENS, CAMERA_HEIGHT, SHIFT = 28, 2.4, .12     # focal length in mm, metres above 0, and how far the view is shifted up
 DISTANCE, WIDTH, MIDDLE = 46, 18.2, 12.7        # the figure: metres from the camera, metres wide, height of its middle
 SKYLIGHT = (.02,.028,.05)               # faint light from everywhere, the only light besides the figure

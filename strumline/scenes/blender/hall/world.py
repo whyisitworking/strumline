@@ -1,4 +1,4 @@
-"""The Blender world of this scene: a concrete hall with a window at the far end. Run by scripts/render_plates.py, which provides mat, mesh, box, grid, tube and person."""
+"""The Blender world of this scene: a concrete hall with a window at the far end. Run by render_plates.py, which provides mat, mesh, box, grid, tube and person."""
 LENS, CAMERA_HEIGHT, SHIFT = 26, 1.55, .085     # focal length in mm, metres above 0, and how far the view is shifted up
 DISTANCE, WIDTH, MIDDLE = 17, 5.1, 5.15        # the figure: metres from the camera, metres wide, height of its middle
 SKYLIGHT = (.03,.035,.05)               # faint light from everywhere, the only light besides the figure

@@ -1,4 +1,4 @@
-"""The Blender world of this scene: mountains around a lake; the water itself is drawn by scene.py. Run by scripts/render_plates.py, which provides mat, mesh, box, grid, tube and person."""
+"""The Blender world of this scene: mountains around a lake; the water itself is drawn by strumline, in src/stage/water.wgsl. Run by render_plates.py, which provides mat, mesh, box, grid, tube and person."""
 LENS, CAMERA_HEIGHT, SHIFT = 35, 2, .02     # focal length in mm, metres above 0, and how far the view is shifted up
 DISTANCE, WIDTH, MIDDLE = 300, 82, 40        # the figure: metres from the camera, metres wide, height of its middle
 SKYLIGHT = (.02,.03,.055)               # faint light from everywhere, the only light besides the figure

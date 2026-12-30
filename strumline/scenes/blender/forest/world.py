@@ -1,4 +1,4 @@
-"""The Blender world of this scene: a forest clearing. Run by scripts/render_plates.py, which provides mat, mesh, box, grid, tube and person."""
+"""The Blender world of this scene: a forest clearing. Run by render_plates.py, which provides mat, mesh, box, grid, tube and person."""
 LENS, CAMERA_HEIGHT, SHIFT = 30, 1.5, .07     # focal length in mm, metres above 0, and how far the view is shifted up
 DISTANCE, WIDTH, MIDDLE = 15, 6.6, 3.3        # the figure: metres from the camera, metres wide, height of its middle
 SKYLIGHT = (.02,.03,.05)               # faint light from everywhere, the only light besides the figure
