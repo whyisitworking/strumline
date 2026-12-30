@@ -7,17 +7,19 @@ mod lake;
 pub mod layout;
 mod noise;
 mod plates;
+mod rain_window;
+mod star_chart;
 mod stars;
 pub mod survey;
 
 use crate::draw::Scene;
 use crate::film::Film;
 use crate::video::{Size, picture};
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use bytemuck::{Pod, Zeroable};
 use gpu::{Frame, Gpu, Shader, Texture};
 use layout::{Home, Window, Wish, page, window};
-use plates::{Mix, Plates};
+use plates::{Files, Mix, Plates};
 use std::f64::consts::TAU;
 use survey::{Colours, Survey, gain};
 
@@ -54,7 +56,8 @@ pub struct Stage {
     gpu: Gpu,
     tools: Tools,
     backdrop: Box<dyn Backdrop>,
-    plates: Plates,
+    /// Only scenes that were built in Blender have them.
+    plates: Option<Plates>,
     rules: Rules,
     home: Home,
     wish: Wish,
@@ -78,7 +81,7 @@ struct Actor {
 /// What makes a scene look as it does, apart from its shader.
 #[derive(Clone, Copy)]
 struct Rules {
-    /// How bright the brighter parts of the scene are.
+    /// How bright the brighter parts of the scene are. Not used in scenes that are drawn.
     light: f32,
     faint: [f32; 3],
     /// How wide the soft edges of the figure are, across and down.
@@ -106,6 +109,12 @@ struct Site {
     horizon: f64,
 }
 
+/// How a scene was made.
+enum Scenery {
+    Built(Files),
+    Drawn(Home),
+}
+
 type Prepare = fn(&Gpu, &Site) -> Result<Box<dyn Backdrop>>;
 
 fn prepare<B: Backdrop + 'static>(gpu: &Gpu, site: &Site) -> Result<Box<dyn Backdrop>> {
@@ -116,7 +125,7 @@ fn prepare<B: Backdrop + 'static>(gpu: &Gpu, site: &Site) -> Result<Box<dyn Back
 struct Ground {
     /// The light of the figures, in place.
     figure: Texture,
-    /// The scene lit by them.
+    /// The scene lit by them, if it was built in Blender.
     lit: Texture,
     maps: Texture,
 }
@@ -160,8 +169,9 @@ struct Tools {
     blur: Shader,
     finish: Shader,
     unpack: Shader,
-    /// Nothing at all, one pixel large.
+    /// One pixel of nothing, and one that hides nothing.
     dark: Texture,
+    clear: Texture,
 }
 
 /// How far the two layers of mist have moved. They start again after their width, so that the numbers stay small.
@@ -177,6 +187,8 @@ impl Tools {
     fn new(gpu: &Gpu) -> Tools {
         let dark = gpu.keep(1, 1, 0, wgpu::TextureFormat::Rgba16Float);
         gpu.fill(&dark, &[0; 8]);
+        let clear = gpu.keep(1, 1, 0, wgpu::TextureFormat::Rgba8Unorm);
+        gpu.fill(&clear, &[255; 4]);
         Tools {
             place: scene_shader(gpu, "place", include_str!("place.wgsl")),
             lights: gpu.shader("lights", include_str!("lights.wgsl")),
@@ -185,6 +197,7 @@ impl Tools {
             finish: scene_shader(gpu, "finish", include_str!("finish.wgsl")),
             unpack: gpu.shader("unpack", include_str!("unpack.wgsl")),
             dark,
+            clear,
         }
     }
 
@@ -206,31 +219,40 @@ impl Tools {
 impl Stage {
     /// Makes `figure` ready to be drawn in a scene, until `end` and at `size`.
     pub fn new(place: Place, figure: Box<dyn Scene>, end: f64, size: Size, wish: Wish) -> Result<Stage> {
-        let (files, rules, prepare): (_, _, Prepare) = match place {
-            Place::Hall => (hall::FILES, hall::RULES, prepare::<hall::Hall>),
-            Place::Forest => (forest::FILES, forest::RULES, prepare::<forest::Forest>),
-            Place::Lake => (lake::FILES, lake::RULES, prepare::<lake::Lake>),
-            Place::Desert => (desert::FILES, desert::RULES, prepare::<desert::Desert>),
-            other => bail!("The scene {other:?} is not built yet"),
+        let (scenery, rules, prepare): (_, _, Prepare) = match place {
+            Place::Hall => (Scenery::Built(hall::FILES), hall::RULES, prepare::<hall::Hall>),
+            Place::Forest => (Scenery::Built(forest::FILES), forest::RULES, prepare::<forest::Forest>),
+            Place::Lake => (Scenery::Built(lake::FILES), lake::RULES, prepare::<lake::Lake>),
+            Place::Desert => (Scenery::Built(desert::FILES), desert::RULES, prepare::<desert::Desert>),
+            Place::StarChart => (Scenery::Drawn(Home::STAR_CHART), star_chart::RULES, prepare::<star_chart::StarChart>),
+            Place::RainWindow => (Scenery::Drawn(Home::RAIN_WINDOW), rain_window::RULES, prepare::<rain_window::RainWindow>),
         };
-        let plane = files.plane()?;
-        let home = Home::on_plane(plane);
+        let (files, plane, horizon, home) = match scenery {
+            Scenery::Built(files) => {
+                let plane = files.plane()?;
+                let horizon = files.horizon()?;
+                (Some(files), Some(plane), horizon, Home::on_plane(plane))
+            }
+            Scenery::Drawn(home) => (None, None, 0.0, home),
+        };
         let window = window(&home, size);
-        let site = Site { window, size, horizon: files.horizon()? };
+        let site = Site { window, size, horizon };
         let place = page(&home, &wish, &window, size).in_units(&window);
         // Asked first, so that nobody waits for a survey that is of no use.
         let gpu = Gpu::new()?;
-        let survey = Survey::of(&*figure, end, &place, Some(plane));
+        let survey = Survey::of(&*figure, end, &place, plane);
         let moved = wish.size != 1.0 || wish.x.is_some() || wish.y.is_some();
         let made = gpu.careful(|| {
             let tools = Tools::new(&gpu);
-            let plates = Plates::new(&gpu, &tools, &files, &window, size)?;
+            let plates = files.map(|files| Plates::new(&gpu, &tools, &files, &window, size)).transpose()?;
             anyhow::Ok((tools, plates, prepare(&gpu, &site)?))
         });
         let too_large =
             || format!("The graphics chip of this Mac cannot make pictures of {} x {}. Choose a smaller size.", size.width, size.height);
         let (tools, plates, backdrop) = made.with_context(too_large)??;
-        let gain = gain(rules.light, plates.top(&survey.bright).max(plates.top(&survey.brightest) / BRIGHTEST));
+        let gain = plates
+            .as_ref()
+            .map_or(0.0, |plates| gain(rules.light, plates.top(&survey.bright).max(plates.top(&survey.brightest) / BRIGHTEST)));
         let actor = Actor { gain, soft: soft_edges(&rules, &survey, moved), figure, survey };
         let stage = Stage { gpu, tools, backdrop, plates, rules, home, wish, end, size, grain: GRAIN, figures: vec![actor] };
         // One picture to try, because a picture needs more than the scene does.
@@ -290,6 +312,7 @@ impl Stage {
             self.figures.iter().map(|actor| (actor, picture(&*actor.figure, t, drawn), actor.survey.colours(t))).collect();
 
         self.gpu.try_frame(size, |frame| {
+            let maps = self.plates.as_ref().map_or(&self.tools.clear, |plates| &plates.maps);
             let in_units = page.in_units(&window);
             let mut figure = self.tools.dark.clone();
             let mut mix = Mix { faint: [self.rules.faint[0], self.rules.faint[1], self.rules.faint[2], 0.0], colours: Zeroable::zeroed() };
@@ -310,12 +333,15 @@ impl Stage {
                     .map(|v| v as f32),
                     soft: [actor.soft[0], actor.soft[0], actor.soft[1], actor.soft[1]],
                 };
-                frame.run(&self.tools.place, &numbers, &[&raw, &self.plates.maps, &figure], &placed);
+                frame.run(&self.tools.place, &numbers, &[&raw, maps, &figure], &placed);
                 figure = placed;
             }
-            let lit = frame.texture(self.plates.maps.width(), self.plates.maps.height());
-            frame.run(&self.tools.lights, &mix, &[&self.plates.lights, &self.plates.faint], &lit);
-            let ground = Ground { figure, lit, maps: self.plates.maps.clone() };
+            let lit = self.plates.as_ref().map_or(self.tools.dark.clone(), |plates| {
+                let lit = frame.texture(maps.width(), maps.height());
+                frame.run(&self.tools.lights, &mix, &[&plates.lights, &plates.faint], &lit);
+                lit
+            });
+            let ground = Ground { figure, lit, maps: maps.clone() };
             let scene = self.backdrop.draw(frame, &self.tools, &view, &ground, t);
 
             let done = frame.texture(w, h);

@@ -212,6 +212,41 @@ fn the_lake_looks_as_approved() {
 }
 
 #[test]
+fn the_star_chart_looks_as_approved() {
+    // Its paper has new fibres, which are only fine noise.
+    like_reference(Place::StarChart, "circles", "star-chart", 2.5);
+}
+
+#[test]
+fn the_rain_window_looks_as_approved() {
+    like_reference(Place::RainWindow, "one-line", "rain-window", 1.5);
+}
+
+#[test]
+fn tall_drawn_scenes_have_no_gaps() {
+    if gpu().is_none() {
+        return;
+    }
+    let tall = size(1080, 1920);
+    for (place, width) in [(Place::StarChart, 802.55), (Place::RainWindow, 860.0)] {
+        let figure = Box::new(Block { place: Rect::from_ltrb(100.0, 200.0, 440.0, 700.0), until: 1e9 });
+        let picture = Stage::new(place, figure, 30.0, tall, Wish::default()).unwrap().without_grain().picture(1.0, tall);
+        // The approved picture was 1080 units high, and 1080 pixels are now as wide as the page.
+        let above = ((1920.0 - 1080.0 * 1080.0 / width) / 2.0) as usize;
+        let mut squares = 0;
+        for y in (0..1920).step_by(40).filter(|y| y + 40 <= above || *y >= 1920 - above) {
+            for x in (0..1080).step_by(40) {
+                let pixel = |i: usize| &picture[((y + i / 40) * 1080 + x + i % 40) * 4..][..3];
+                assert!((1..1600).any(|i| pixel(i) != pixel(0)), "{place:?}: nothing at {x}, {y}");
+                squares += 1;
+            }
+        }
+        println!("{place:?}: {squares} squares above and below");
+        assert!(squares > 200);
+    }
+}
+
+#[test]
 fn the_water_moves_smoothly() {
     if gpu().is_none() {
         return;

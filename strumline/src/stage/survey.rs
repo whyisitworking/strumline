@@ -79,8 +79,8 @@ impl Survey {
             colours: colours.collect(),
             bright: std::array::from_fn(|p| std::array::from_fn(|c| percentile(moments.iter().map(|m| m.small[p][c]).collect(), 0.8))),
             brightest: moments.iter().map(|m| m.small).max_by(|a, b| total(a).total_cmp(&total(b))).unwrap_or([[0.0; 3]; PATCHES]),
-            sides: moments.iter().map(|m| m.sides).fold(0.0, f32::max),
-            ends: moments.iter().map(|m| m.ends).fold(0.0, f32::max),
+            sides: lasting(moments.iter().map(|m| m.sides).collect()),
+            ends: lasting(moments.iter().map(|m| m.ends).collect()),
         }
     }
 
@@ -98,6 +98,12 @@ impl Survey {
 /// `top` is how bright those parts are without it.
 pub fn gain(light: f32, top: f32) -> f32 {
     if top > 1e-7 { light / top } else { 0.0 }
+}
+
+/// How far the values rise for a quarter of a second in all. One short touch must not soften the edges of a whole video.
+fn lasting(mut values: Vec<f32>) -> f32 {
+    values.sort_by(|a, b| b.total_cmp(a));
+    values[((RATE / 4.0) as usize).min(values.len() - 1)]
 }
 
 fn total(light: &Colours) -> f32 {

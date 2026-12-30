@@ -51,10 +51,11 @@ fn enlarge(t: texture_2d<f32>, pixel: vec2u, frame: vec2u) -> vec4f {
 // The last part of `blur` in stage/mod.rs: the small blurred picture at a pixel of the frame.
 fn blurred(t: texture_2d<f32>, pixel: vec2u, frame: vec2u) -> vec3f { return max(enlarge(t, pixel, frame).rgb, vec3f(0)); }
 
+// Noise goes on in every direction by starting again. Its edges fit together.
 fn drift(t: texture_2d<f32>, at: vec2f) -> vec2f {
     let size = vec2i(textureDimensions(t)); let low = floor(at); let f = at - low; let p = vec2i(low);
     let x0 = ((p.x % size.x) + size.x) % size.x; let x1 = (x0 + 1) % size.x;
-    let y0 = clamp(p.y, 0, size.y - 1); let y1 = clamp(p.y + 1, 0, size.y - 1);
+    let y0 = ((p.y % size.y) + size.y) % size.y; let y1 = (y0 + 1) % size.y;
     return mix(mix(textureLoad(t, vec2i(x0, y0), 0), textureLoad(t, vec2i(x1, y0), 0), f.x), mix(textureLoad(t, vec2i(x0, y1), 0), textureLoad(t, vec2i(x1, y1), 0), f.x), f.y).xy;
 }
 // Slow mist, about 1 on average.

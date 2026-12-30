@@ -2,13 +2,14 @@
 use super::gpu::{Gpu, Texture};
 use anyhow::Result;
 use serde::Deserialize;
+use std::f64::consts::TAU;
 use wgpu::TextureFormat;
 
 /// Several grids of random numbers, each finer and fainter than the one before.
 #[derive(Deserialize)]
 pub struct Noise {
-    width: usize,
-    height: usize,
+    pub width: usize,
+    pub height: usize,
     mean: f32,
     spread: f32,
     grids: Vec<Grid>,
@@ -71,14 +72,45 @@ impl Noise {
     }
 }
 
+/// Random numbers that are the same in every run, for what stands outside the approved picture.
+pub struct Chance(u64);
+
+impl Chance {
+    pub fn new(seed: u64) -> Chance {
+        Chance(seed)
+    }
+
+    /// From 0 to just under 1.
+    pub fn part(&mut self) -> f64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut v = self.0;
+        v = (v ^ (v >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        v = (v ^ (v >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        ((v ^ (v >> 31)) >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    pub fn between(&mut self, low: f64, high: f64) -> f64 {
+        low + (high - low) * self.part()
+    }
+
+    /// Around 0, mostly between -1 and 1.
+    pub fn normal(&mut self) -> f64 {
+        (-2.0 * (1.0 - self.part()).ln()).sqrt() * (TAU * self.part()).cos()
+    }
+}
+
 /// Two noises of the same size in one texture.
 pub fn pair(gpu: &Gpu, noises: [&Noise; 2]) -> Texture {
-    let (width, height) = (noises[0].width as u32, noises[0].height as u32);
     let [first, second] = std::thread::scope(|scope| {
         noises.map(|noise| scope.spawn(|| noise.picture())).map(|layer| layer.join().expect("noise is only maths"))
     });
+    side_by_side(gpu, noises[0].width, first, second)
+}
+
+pub fn side_by_side(gpu: &Gpu, width: usize, first: Vec<f32>, second: Vec<f32>) -> Texture {
+    let height = first.len() / width;
     let both: Vec<[f32; 2]> = first.into_iter().zip(second).map(|(a, b)| [a, b]).collect();
-    let texture = gpu.keep(width, height, 0, TextureFormat::Rg32Float);
+    let texture = gpu.keep(width as u32, height as u32, 0, TextureFormat::Rg32Float);
     gpu.fill(&texture, bytemuck::cast_slice(&both));
     texture
 }
