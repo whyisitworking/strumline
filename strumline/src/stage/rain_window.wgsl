@@ -41,7 +41,7 @@ fn path(slide: vec4f, y: f32) -> f32 { return slide.x + 5 * sin(y * 0.013 + slid
             s = vec3f(mix(s.xy, vec2f(0.35 + 0.85 * thick, exp(-dot(glint, glint) / 0.022) * 0.16), inside), max(s.z, inside));
         }
     }
-    let air = blurred(near, p, frame) * 0.8 + blurred(far, p, frame) * 2.2;
+    let air = (blurred(near, p, frame) * 0.8 + blurred(far, p, frame) * 2.2) * n.view.mood.x;
     let through = remap(sight, (look + 0.5 - vec2f(n.view.left, n.view.top)) * n.view.scale - 0.5).rgb;
     let scene = textureLoad(street, p, 0).rgb * (1 - s.z) + through * s.x * s.z + s.y * (0.25 + 2.5 * luminance(air)) * s.z;
     textureStore(result, p, together(n.view, at, tone(scene), glow(textureLoad(figure, p, 0).rgb) * (1 - 0.55 * s.z)));

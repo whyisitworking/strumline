@@ -24,7 +24,7 @@ fn fold(away: f32) -> f32 { return exp(-abs(away) / 3); }
     let frame = textureDimensions(result); let p = id.xy;
     if (any(p >= frame)) { return; }
     let at = units(n.view, p); let c = drift(clouds, at); let s = drift(sheet, at);
-    let light = blurred(close, p, frame) * 1.6 + blurred(near, p, frame) * 3.4 + blurred(far, p, frame) * 7 + n.faint.rgb;
+    let light = (blurred(close, p, frame) * 1.6 + blurred(near, p, frame) * 3.4 + blurred(far, p, frame) * 7) * n.view.mood.x + n.faint.rgb;
     let folds = 1 - 0.35 * fold(at.x - 640 - 24 * c.x) - 0.35 * fold(at.x - 1290 - 20 * c.y) - 0.3 * fold(at.y - 548 - 14 * c.y);
     let paper = (0.55 + 0.9 * s.x + 0.1 * s.y) * folds * n.paper.rgb;
     let ink = saturate(turned(outer, at, n.turns.xy) + turned(inner, at, n.turns.zw)) * (0.45 + 0.9 * c.y);

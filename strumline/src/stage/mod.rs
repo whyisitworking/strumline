@@ -169,6 +169,7 @@ struct View {
     scale: f32,
     push: f32,
     mist: [f32; 2],
+    mood: [f32; 4],
 }
 
 #[repr(C)]
@@ -333,6 +334,19 @@ impl Stage {
         }
     }
 
+    /// The light and the haze that were asked for, between those of the figures in the same way as their places.
+    fn mood(&self, roles: &[Role]) -> [f32; 4] {
+        let of = |part: fn(&Wish) -> f64| match roles {
+            [] => part(&Wish::default()),
+            [one] => part(&one.actor.wish),
+            _ => {
+                let all: f64 = roles.iter().map(|r| r.strength).sum();
+                roles.iter().map(|r| r.strength * part(&r.actor.wish)).sum::<f64>() / all
+            }
+        };
+        [of(|w| w.light) as f32, of(|w| w.haze) as f32, 0.0, 0.0]
+    }
+
     /// For comparing pictures.
     pub fn without_grain(self) -> Stage {
         Stage { grain: 0.0, ..self }
@@ -395,6 +409,7 @@ impl Stage {
             scale: window.scale as f32,
             push: self.push(t) as f32,
             mist: drift(MIST, t),
+            mood: self.mood(roles),
         };
         // The figures are drawn before the graphics chip is asked for anything.
         let drawn = page.width.ceil().clamp(DRAWN, DRAWN_MOST) as i32;
@@ -420,7 +435,7 @@ impl Stage {
             let mut mix = Mix { faint: [self.rules.faint[0], self.rules.faint[1], self.rules.faint[2], 0.0], colours: Zeroable::zeroed() };
             for (role, pixels, colours) in &figures {
                 let actor = role.actor;
-                mix.add(colours, actor.gain * role.strength as f32);
+                mix.add(colours, actor.gain * role.strength as f32 * view.mood[0]);
                 let (wide, high) = (drawn.width as u32, drawn.height as u32);
                 let raw = match pixels {
                     Drawn::Bytes(pixels) => frame.upload(wide, high, pixels),

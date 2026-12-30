@@ -12,8 +12,9 @@ struct Numbers { view: View }
     let frame = textureDimensions(result); let p = id.xy;
     if (any(p >= frame)) { return; }
     let at = units(n.view, p);
-    let fog = 1 - exp(-max(enlarge(maps, p, frame).b, 0) / 60);
-    let air = blurred(near, p, frame) * 0.9 + blurred(far, p, frame) * 1.6;
-    let scene = max(enlarge(lit, p, frame).rgb, vec3f(0)) + air * (0.15 + fog) * (0.6 + 0.5 * mist(clouds, n.view, at));
+    let light = n.view.mood.x; let haze = n.view.mood.y;
+    let fog = 1 - exp(-max(enlarge(maps, p, frame).b, 0) * haze / 60);
+    let air = (blurred(near, p, frame) * 0.9 + blurred(far, p, frame) * 1.6) * light;
+    let scene = max(enlarge(lit, p, frame).rgb, vec3f(0)) + air * (0.15 * haze + fog) * (0.6 + 0.5 * mist(clouds, n.view, at));
     textureStore(result, p, together(n.view, at, tone(scene), glow(textureLoad(figure, p, 0).rgb)));
 }

@@ -1,5 +1,5 @@
 mod common;
-use common::{Block, approved, folder, gpu};
+use common::{Block, approved, average, difference, folder, gpu};
 use skia_safe::{Canvas, Color, Color4f, Paint, Rect};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
@@ -250,6 +250,37 @@ fn the_rain_window_looks_as_approved() {
 }
 
 #[test]
+fn light_and_haze_change_the_scene() {
+    if gpu().is_none() {
+        return;
+    }
+    let small = size(640, 360);
+    for place in Place::ALL {
+        let stage = Stage::empty(place, 1.0, small).unwrap().without_grain();
+        let picture = |right: f32, light: f64, haze: f64| {
+            let block = Box::new(Block::new(100.0, 200.0, right, 700.0));
+            let actor = stage.actor(block, 1.0, 0.0, &Wish { light, haze, ..Wish::default() });
+            stage.with(&[Role { actor: &actor, inside: 0.5, strength: 1.0 }], 0.5, small)
+        };
+        let of = |light, haze| picture(440.0, light, haze);
+        // The figure is white in all of them, so what differs is the scene.
+        let [dim, usual, bright] = [0.3, 1.0, 2.0].map(|light| average(&of(light, 1.0)));
+        println!("{place:?}: light {dim:.2}, {usual:.2}, {bright:.2}");
+        assert!(dim < usual * 0.95 && usual * 1.05 < bright, "{place:?}: {dim}, {usual}, {bright}");
+        // Without a figure there is nothing to make brighter.
+        assert!(picture(100.0, 0.3, 1.0) == picture(100.0, 2.0, 1.0), "{place:?}");
+        let [clear, usual, thick] = [0.0, 1.0, 2.0].map(|haze| of(1.0, haze));
+        let (less, more) = (difference(&clear, &usual), difference(&usual, &thick));
+        println!("{place:?}: haze changes {less:.2} and {more:.2}");
+        if place == Place::StarChart {
+            assert_eq!((less, more), (0.0, 0.0));
+        } else {
+            assert!(less > 0.5 && more > 0.5, "{place:?}: {less}, {more}");
+        }
+    }
+}
+
+#[test]
 fn tall_drawn_scenes_have_no_gaps() {
     if gpu().is_none() {
         return;
@@ -357,7 +388,7 @@ fn a_size_that_is_too_large_is_explained() {
     assert_eq!(error.chain().count(), 2, "and the graphics chip says why: {error:?}");
     // A figure much larger than the frame is not drawn larger than anyone can see.
     let square = size(3840, 3840);
-    let stage = Stage::new(Place::Hall, figure(), 1.0, square, Wish { size: 4.0, x: None, y: None }).unwrap();
+    let stage = Stage::new(Place::Hall, figure(), 1.0, square, Wish { size: 4.0, ..Wish::default() }).unwrap();
     assert_eq!(stage.picture(0.5, square).len(), 3840 * 3840 * 4);
 }
 

@@ -13,13 +13,14 @@ struct Numbers { view: View, haze: vec3f, horizon: f32 }
     if (any(p >= frame)) { return; }
     let at = units(n.view, p);
     let depth = max(enlarge(maps, p, frame).b, 0);
-    let fog = 1 - exp(-max(depth - 3, 0) / 22);
-    let hidden = 1 - exp(-max(depth - 9, 0) / 18);
+    let light = n.view.mood.x; let haze = n.view.mood.y;
+    let fog = 1 - exp(-max(depth - 3, 0) * haze / 22);
+    let hidden = 1 - exp(-max(depth - 9, 0) * haze / 18);
     // The mist is thicker near the ground.
     let from_horizon = (at.y - n.horizon) / 190;
     let low = 1 + 0.9 * exp(-from_horizon * from_horizon);
-    let air = blurred(near, p, frame) * 0.8 + blurred(far, p, frame) * 3.2;
+    let air = (blurred(near, p, frame) * 0.8 + blurred(far, p, frame) * 3.2) * light;
     let scene = max(enlarge(lit, p, frame).rgb, vec3f(0)) * (1 - 0.45 * hidden)
-        + (air * 0.55 + n.haze) * fog * (0.3 + 0.9 * mist(clouds, n.view, at)) * low + air * 0.07;
+        + (air * 0.55 + n.haze) * fog * (0.3 + 0.9 * mist(clouds, n.view, at)) * low + air * 0.07 * haze;
     textureStore(result, p, together(n.view, at, tone(scene), glow(textureLoad(figure, p, 0).rgb)));
 }

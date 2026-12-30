@@ -81,9 +81,9 @@ fn wishes_move_the_figure() {
     let size = size(1920, 1080);
     let window = window(&hall(), size);
     let usual = page(&hall(), &Wish::default(), &window, size);
-    let larger = page(&hall(), &Wish { size: 1.2, x: None, y: None }, &window, size);
+    let larger = page(&hall(), &Wish { size: 1.2, ..Wish::default() }, &window, size);
     assert!(near(larger.width, usual.width * 1.2) && near(larger.x + larger.width / 2.0, usual.x + usual.width / 2.0));
     assert!(near(larger.y + 0.447 * larger.height(), usual.y + 0.447 * usual.height()));
-    let moved = page(&hall(), &Wish { size: 1.0, x: Some(0.25), y: Some(0.5) }, &window, size);
+    let moved = page(&hall(), &Wish { size: 1.0, x: Some(0.25), y: Some(0.5), ..Wish::default() }, &window, size);
     assert!(near(moved.x + moved.width / 2.0, 480.0) && near(moved.y + 0.447 * moved.height(), 540.0), "{moved:?}");
 }

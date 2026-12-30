@@ -9,7 +9,7 @@
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
     let frame = textureDimensions(result); let p = id.xy;
     if (any(p >= frame)) { return; }
-    let air = blurred(near, p, frame) * 0.8 + blurred(far, p, frame) * 2.2;
+    let air = (blurred(near, p, frame) * 0.8 + blurred(far, p, frame) * 2.2) * view.mood.x;
     let fog = 0.7 + 0.6 * drift(clouds, units(view, p)).x;
-    textureStore(result, p, vec4f(blurred(lights, p, frame) + air * 0.55 * fog, 1));
+    textureStore(result, p, vec4f(blurred(lights, p, frame) + air * 0.55 * fog * view.mood.y, 1));
 }

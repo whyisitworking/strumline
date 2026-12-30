@@ -153,7 +153,7 @@ fn size_moves_the_page_without_a_jump() {
         return;
     }
     let block = || Box::new(Block::new(100.0, 200.0, 440.0, 700.0));
-    let size = |size: f64| Wish { size, x: None, y: None };
+    let size = |size: f64| Wish { size, ..Wish::default() };
     let (stage, actors) = stage_and_actors(vec![(block(), size(0.6)), (block(), size(1.2))], Place::Hall, 8.0);
     let timeline = songs(2);
     let film = film(&timeline, &stage, &actors);
@@ -170,12 +170,37 @@ fn size_moves_the_page_without_a_jump() {
 }
 
 #[test]
+fn light_and_haze_change_smoothly_in_a_join() {
+    if gpu().is_none() {
+        return;
+    }
+    let block = || Box::new(Block::new(100.0, 200.0, 440.0, 700.0)) as Box<dyn Scene>;
+    let stage = Stage::empty(Place::Hall, 8.0, SMALL).unwrap().without_grain();
+    let timeline = songs(2);
+    // The join and the picture on either side of it.
+    let steps = |wishes: [Wish; 2]| {
+        let actors = wishes.map(|wish| stage.actor(block(), 4.0, 1.0, &wish));
+        let film = film(&timeline, &stage, &actors);
+        let pictures: Vec<_> = (89..=151).map(|i| film.picture(i as f64 / 30.0, SMALL)).collect();
+        let steps: Vec<f64> = pictures.windows(2).map(|p| difference(&p[0], &p[1])).collect();
+        (steps.into_iter().fold(0.0, f64::max), difference(&pictures[0], pictures.last().unwrap()))
+    };
+    let (usual, _) = steps([Wish::default(); 2]);
+    let from = Wish { light: 0.3, haze: 0.0, ..Wish::default() };
+    let (most, all) = steps([from, Wish { light: 2.0, haze: 2.0, ..Wish::default() }]);
+    println!("at most {most:.3} from one picture to the next, usually {usual:.3}, and {all:.2} in all");
+    assert!(all > 10.0, "{all}");
+    // The fastest the change goes is 1.5 sixtieths a picture. Dark light looks as if it changed faster on the screen.
+    assert!(most < usual + all * 1.5 / 60.0 * 2.0, "{most}");
+}
+
+#[test]
 fn other_songs_in_the_list_change_nothing() {
     if gpu().is_none() {
         return;
     }
     let block = |left: f32| Box::new(Block::new(left, 200.0, left + 100.0, 700.0)) as Box<dyn Scene>;
-    let figures = [20.0, 200.0, 420.0].map(|left| (block(left), Wish { size: 1.0 + left as f64 / 1000.0, x: None, y: None }));
+    let figures = [20.0, 200.0, 420.0].map(|left| (block(left), Wish { size: 1.0 + left as f64 / 1000.0, ..Wish::default() }));
     let (stage, actors) = stage_and_actors(figures.into(), Place::Hall, 12.0);
     let timeline = songs(3);
     let all = film(&timeline, &stage, &actors);

@@ -5,6 +5,8 @@ struct View {
     left: f32, top: f32, wide: f32, high: f32,
     // Pixels of the frame for each unit, how far the picture is pushed in, and how far the two layers of mist have moved.
     scale: f32, push: f32, mist: vec2f,
+    // How brightly the figure lights the scene, and how much mist there is. 1 is normal. The rest is not used.
+    mood: vec4f,
 }
 
 fn units(v: View, pixel: vec2u) -> vec2f {

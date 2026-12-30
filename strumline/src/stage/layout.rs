@@ -35,6 +35,9 @@ pub struct Wish {
     /// The middle of the figure, from 0 at the left and top of the frame to 1 at the right and bottom.
     pub x: Option<f64>,
     pub y: Option<f64>,
+    /// How brightly the figure lights the scene, and how much mist there is. 1 is the scene's own.
+    pub light: f64,
+    pub haze: f64,
 }
 
 /// The figure's page, always 9 wide and 16 high.
@@ -57,7 +60,7 @@ impl Home {
 
 impl Default for Wish {
     fn default() -> Wish {
-        Wish { size: 1.0, x: None, y: None }
+        Wish { size: 1.0, x: None, y: None, light: 1.0, haze: 1.0 }
     }
 }
 
