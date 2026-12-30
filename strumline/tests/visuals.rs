@@ -1,107 +1,35 @@
 mod common;
-use common::{same_as_sketch, strums, timing};
+use common::{approved, same_as_sketch, strums, timing};
 use strumline::circles::Circles;
 use strumline::curl::Curl;
-use strumline::draw::{Scene, ease, mix};
+use strumline::draw::Scene;
 use strumline::fern::Fern;
-use strumline::ring::Ring;
-use strumline::spectrum::frame_rate;
-use strumline::strums::Strum;
 use strumline::unfurl::Unfurl;
 use strumline::video::{DRAFT, picture};
 
-struct Song {
-    strums: Vec<Strum>,
-    /// Name, start and end of each part of the song.
-    parts: Vec<(String, f64, f64)>,
-    bar: f64,
-    end: f64,
-}
-
-/// The approved timings.
-fn song() -> Song {
-    let notes: serde_json::Value = serde_json::from_str(include_str!("notes.json")).unwrap();
-    let number = |v: &serde_json::Value| v.as_f64().unwrap();
-    let list = |key: &str| notes[key].as_array().unwrap().clone();
-    Song {
-        strums: list("strum").iter().map(|s| Strum(number(&s[0]), number(&s[1]))).collect(),
-        parts: list("sec").iter().map(|s| (s[0].as_str().unwrap().into(), number(&s[1]), number(&s[2]))).collect(),
-        bar: number(&notes["bar"]),
-        end: number(&notes["end"]),
-    }
-}
-
 #[test]
 fn unfurl_looks_like_its_sketch() {
-    let Song { strums, parts, end, .. } = song();
-    let open = move |t: f64| {
-        let (mut sum, mut weight) = (0.0, 0.0);
-        for k in -6..=6 {
-            let u = (t + k as f64 * 0.6).clamp(0.0, end - 0.01);
-            let part = parts.iter().find(|p| u < p.2).or(parts.last()).unwrap();
-            let level = match part.0.as_str() {
-                "verse" => 0.4,
-                "chorus" => 1.0,
-                "break" => 0.2,
-                _ => 0.05,
-            };
-            let g = (-((k * k) as f64) / 14.0).exp();
-            sum += level * g;
-            weight += g;
-        }
-        sum / weight
-    };
-    same_as_sketch(&Unfurl::new(&strums, end, Box::new(open), 0.0), "unfurl", 0);
+    same_as_sketch(&*approved("unfurl"), "unfurl", 0);
 }
 
 #[test]
 fn the_curl_looks_like_its_sketch() {
-    let Song { strums, parts, end, .. } = song();
-    let e: Vec<f64> = parts.iter().map(|p| p.1).collect();
-    let keys = [
-        (0.0, 3.0),
-        (e[1], 24.0),
-        (e[2] - 3.0, 52.0),
-        (e[2] + 7.0, 88.0),
-        (e[3] - 2.0, 97.0),
-        (e[3] + 8.0, 64.0),
-        (e[4] - 2.0, 58.0),
-        (e[4] + 8.0, 91.0),
-        (e[5] - 2.0, 99.0),
-        (e[5] + 12.0, 36.0),
-        (e[6] - 14.0, 12.0),
-        (e[6] - 1.0, 50.0),
-        (e[6] + 9.0, 90.0),
-        (e[7] + 2.0, 97.0),
-        (end - 0.5, 4.0),
-    ];
-    let angle = move |t: f64| match keys.iter().position(|k| t < k.0) {
-        Some(i) => mix(keys[i - 1].1, keys[i].1, ease((t - keys[i - 1].0) / (keys[i].0 - keys[i - 1].0))),
-        None => 4.0,
-    };
-    same_as_sketch(&Curl::new(&strums, end, Box::new(angle), 0.0), "fold", 0);
+    same_as_sketch(&*approved("curl"), "fold", 0);
 }
 
 #[test]
 fn the_fern_looks_like_its_sketch() {
-    let Song { strums, end, .. } = song();
-    same_as_sketch(&Fern::new(&strums, end, 0.0), "fern", 0);
+    same_as_sketch(&*approved("fern"), "fern", 0);
 }
 
 #[test]
 fn circles_looks_like_its_sketch() {
-    let Song { strums, end, bar, .. } = song();
-    same_as_sketch(&Circles::new(&strums, end, bar * 6.0, 0.0), "wheels", 0);
+    same_as_sketch(&*approved("circles"), "wheels", 0);
 }
 
 #[test]
 fn the_ring_looks_as_approved() {
-    let Song { strums, end, .. } = song();
-    let mut song = timing(strums, end);
-    // Waves of loudness that run around the ring.
-    let frames = (end * frame_rate()) as usize;
-    song.pitches = (0..frames).map(|i| std::array::from_fn(|k| 0.5 + 0.5 * (k as f32 * 0.3 + i as f32 * 0.02).sin())).collect();
-    same_as_sketch(&Ring::from_timing(&song, 0.0), "ring", 0);
+    same_as_sketch(&*approved("ring"), "ring", 0);
 }
 
 #[test]

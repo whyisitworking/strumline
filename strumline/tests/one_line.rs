@@ -1,35 +1,12 @@
 mod common;
-use common::{folder, same_as_sketch, save_png, strums, timing};
+use common::{approved, folder, same_as_sketch, save_png, strums, timing};
 use strumline::figure::Figure;
 use strumline::one_line::{Camera, OneLine};
-use strumline::strums::Strum;
 use strumline::video::{DRAFT, picture};
-
-/// The song and camera of the approved sketch.
-fn sketch() -> OneLine {
-    let notes: serde_json::Value = serde_json::from_str(include_str!("notes.json")).unwrap();
-    let pairs = |key: &str| -> Vec<(f64, f64)> {
-        notes[key].as_array().unwrap().iter().map(|p| (p[0].as_f64().unwrap(), p[1].as_f64().unwrap())).collect()
-    };
-    let (melody, end) = (pairs("mel"), notes["end"].as_f64().unwrap());
-    let (lo, hi) = (notes["lo"].as_f64().unwrap(), notes["hi"].as_f64().unwrap());
-    let note = |i: i64| ((melody[i.clamp(0, melody.len() as i64 - 1) as usize].1 - lo) / (hi - lo)).clamp(0.0, 1.0);
-    let list = pairs("strum");
-    let heights: Vec<f64> = list
-        .iter()
-        .map(|&(t, _)| {
-            let i = (melody.partition_point(|m| m.0 <= t) as i64 - 1).clamp(0, melody.len() as i64 - 2);
-            (note(i - 1) + 2.0 * note(i) + 2.0 * note(i + 1) + note(i + 2)) / 6.0
-        })
-        .collect();
-    let strums: Vec<Strum> = list.iter().map(|&(t, s)| Strum(t, s as _)).collect();
-    let camera = Camera { first: 66.0, zoom_for: 135.0, out_from: end - 22.0, out_for: 17.0, last: 7.7 };
-    OneLine::new(&strums, &heights, end, &Figure::new(1, 6), camera, 0.0)
-}
 
 #[test]
 fn it_looks_like_the_approved_sketch() {
-    same_as_sketch(&sketch(), "line", 0);
+    same_as_sketch(&*approved("one-line"), "line", 0);
 }
 
 #[test]
@@ -85,7 +62,7 @@ fn spare_corners_fall_in_the_pauses() {
 
 #[test]
 fn empty_space_is_pure_black() {
-    let pixels = picture(&sketch(), 178.0, DRAFT);
+    let pixels = picture(&*approved("one-line"), 178.0, DRAFT);
     assert!(pixels[..540 * 4 * 40].chunks_exact(4).all(|p| p == [0, 0, 0, 255]));
 }
 

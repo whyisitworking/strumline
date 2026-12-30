@@ -1,9 +1,17 @@
 #![allow(dead_code)]
 use skia_safe::{AlphaType, ColorType, Data, EncodedImageFormat, Image, ImageInfo, image::CachingHint, images};
 use std::path::PathBuf;
-use strumline::draw::Scene;
+use strumline::circles::Circles;
+use strumline::curl::Curl;
+use strumline::draw::{Scene, ease, mix};
+use strumline::fern::Fern;
+use strumline::figure::Figure;
+use strumline::one_line::{Camera, OneLine};
+use strumline::ring::Ring;
+use strumline::spectrum::frame_rate;
 use strumline::strums::Strum;
 use strumline::timing::Timing;
+use strumline::unfurl::Unfurl;
 use strumline::video::{DRAFT, picture};
 pub const RATE: f64 = 22_050.0;
 
@@ -112,4 +120,116 @@ pub fn same_as_sketch(scene: &dyn Scene, name: &str, changed: usize) {
     }
     println!("sketch {name}: {squares} small squares differ");
     assert!(worst < 0.25 && squares <= changed, "{worst} {squares}");
+}
+
+struct Song {
+    strums: Vec<Strum>,
+    /// Name, start and end of each part of the song.
+    parts: Vec<(String, f64, f64)>,
+    bar: f64,
+    end: f64,
+}
+
+/// The approved timings.
+fn song() -> Song {
+    let notes: serde_json::Value = serde_json::from_str(include_str!("notes.json")).unwrap();
+    let number = |v: &serde_json::Value| v.as_f64().unwrap();
+    let list = |key: &str| notes[key].as_array().unwrap().clone();
+    Song {
+        strums: list("strum").iter().map(|s| Strum(number(&s[0]), number(&s[1]))).collect(),
+        parts: list("sec").iter().map(|s| (s[0].as_str().unwrap().into(), number(&s[1]), number(&s[2]))).collect(),
+        bar: number(&notes["bar"]),
+        end: number(&notes["end"]),
+    }
+}
+
+/// The figures as they were approved, each with the same song.
+pub fn approved(figure: &str) -> Box<dyn Scene> {
+    let Song { strums, parts, end, bar } = song();
+    match figure {
+        "unfurl" => approved_unfurl(&strums, parts, end),
+        "curl" => approved_curl(&strums, parts, end),
+        "fern" => Box::new(Fern::new(&strums, end, 0.0)),
+        "circles" => Box::new(Circles::new(&strums, end, bar * 6.0, 0.0)),
+        "ring" => approved_ring(strums, end),
+        "one-line" => Box::new(approved_line()),
+        other => panic!("there is no figure called {other}"),
+    }
+}
+
+fn approved_unfurl(strums: &[Strum], parts: Vec<(String, f64, f64)>, end: f64) -> Box<dyn Scene> {
+    let open = move |t: f64| {
+        let (mut sum, mut weight) = (0.0, 0.0);
+        for k in -6..=6 {
+            let u = (t + k as f64 * 0.6).clamp(0.0, end - 0.01);
+            let part = parts.iter().find(|p| u < p.2).or(parts.last()).unwrap();
+            let level = match part.0.as_str() {
+                "verse" => 0.4,
+                "chorus" => 1.0,
+                "break" => 0.2,
+                _ => 0.05,
+            };
+            let g = (-((k * k) as f64) / 14.0).exp();
+            sum += level * g;
+            weight += g;
+        }
+        sum / weight
+    };
+    Box::new(Unfurl::new(strums, end, Box::new(open), 0.0))
+}
+
+fn approved_curl(strums: &[Strum], parts: Vec<(String, f64, f64)>, end: f64) -> Box<dyn Scene> {
+    let e: Vec<f64> = parts.iter().map(|p| p.1).collect();
+    let keys = [
+        (0.0, 3.0),
+        (e[1], 24.0),
+        (e[2] - 3.0, 52.0),
+        (e[2] + 7.0, 88.0),
+        (e[3] - 2.0, 97.0),
+        (e[3] + 8.0, 64.0),
+        (e[4] - 2.0, 58.0),
+        (e[4] + 8.0, 91.0),
+        (e[5] - 2.0, 99.0),
+        (e[5] + 12.0, 36.0),
+        (e[6] - 14.0, 12.0),
+        (e[6] - 1.0, 50.0),
+        (e[6] + 9.0, 90.0),
+        (e[7] + 2.0, 97.0),
+        (end - 0.5, 4.0),
+    ];
+    let angle = move |t: f64| match keys.iter().position(|k| t < k.0) {
+        Some(i) => mix(keys[i - 1].1, keys[i].1, ease((t - keys[i - 1].0) / (keys[i].0 - keys[i - 1].0))),
+        None => 4.0,
+    };
+    Box::new(Curl::new(strums, end, Box::new(angle), 0.0))
+}
+
+fn approved_ring(strums: Vec<Strum>, end: f64) -> Box<dyn Scene> {
+    let mut song = timing(strums, end);
+    // Waves of loudness that run around the ring.
+    let frames = (end * frame_rate()) as usize;
+    song.pitches = (0..frames).map(|i| std::array::from_fn(|k| 0.5 + 0.5 * (k as f32 * 0.3 + i as f32 * 0.02).sin())).collect();
+    Box::new(Ring::from_timing(&song, 0.0))
+}
+
+/// The song and camera of the approved sketch.
+fn approved_line() -> OneLine {
+    let notes: serde_json::Value = serde_json::from_str(include_str!("notes.json")).unwrap();
+    let pairs = |key: &str| -> Vec<(f64, f64)> {
+        notes[key].as_array().unwrap().iter().map(|p| (p[0].as_f64().unwrap(), p[1].as_f64().unwrap())).collect()
+    };
+    let (melody, end) = (pairs("mel"), notes["end"].as_f64().unwrap());
+    let (lo, hi) = (notes["lo"].as_f64().unwrap(), notes["hi"].as_f64().unwrap());
+    let note = |i: i64| ((melody[i.clamp(0, melody.len() as i64 - 1) as usize].1 - lo) / (hi - lo)).clamp(0.0, 1.0);
+    let list = pairs("strum");
+    let heights: Vec<f64> = list
+        .iter()
+        .map(|&(t, _)| {
+            let i = (melody.partition_point(|m| m.0 <= t) as i64 - 1).clamp(0, melody.len() as i64 - 2);
+            (note(i - 1) + 2.0 * note(i) + 2.0 * note(i + 1) + note(i + 2)) / 6.0
+        })
+        .collect();
+    let strums: Vec<Strum> = list.iter().map(|&(t, s)| Strum(t, s as _)).collect();
+    let camera = Camera { first: 66.0, zoom_for: 135.0, out_from: end - 22.0, out_for: 17.0, last: 7.7 };
+    OneLine::new(&strums, &heights, end, &Figure::new(1, 6), camera, 0.0)
 }
