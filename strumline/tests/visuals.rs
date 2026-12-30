@@ -1,5 +1,5 @@
 mod common;
-use common::{approved, same_as_sketch, strums, timing};
+use common::{same_as_sketch, strums, timing};
 use strumline::circles::Circles;
 use strumline::curl::Curl;
 use strumline::draw::Scene;
@@ -9,27 +9,27 @@ use strumline::video::{DRAFT, picture};
 
 #[test]
 fn unfurl_looks_like_its_sketch() {
-    same_as_sketch(&*approved("unfurl"), "unfurl", 0);
+    same_as_sketch("unfurl");
 }
 
 #[test]
 fn the_curl_looks_like_its_sketch() {
-    same_as_sketch(&*approved("curl"), "fold", 0);
+    same_as_sketch("curl");
 }
 
 #[test]
 fn the_fern_looks_like_its_sketch() {
-    same_as_sketch(&*approved("fern"), "fern", 0);
+    same_as_sketch("fern");
 }
 
 #[test]
 fn circles_looks_like_its_sketch() {
-    same_as_sketch(&*approved("circles"), "wheels", 0);
+    same_as_sketch("circles");
 }
 
 #[test]
 fn the_ring_looks_as_approved() {
-    same_as_sketch(&*approved("ring"), "ring", 0);
+    same_as_sketch("ring");
 }
 
 #[test]

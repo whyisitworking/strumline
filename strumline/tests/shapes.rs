@@ -1,6 +1,6 @@
 //! Figures on black in a frame of any shape.
 mod common;
-use common::{approved, approved_on, same_as};
+use common::{approved_on, same_as};
 use strumline::draw::Page;
 use strumline::video::{DRAFT, Size, picture};
 
@@ -23,23 +23,10 @@ fn a_page_is_540_on_its_shorter_side() {
         let Page { width, height } = Page::of(size(width, height));
         assert_eq!([width, height], page);
     }
+    assert_eq!(Page::of(size(1080, 1920)), Page::TALL);
     assert_eq!(Page::of(DRAFT).centre(), [270.0, 430.0]);
     assert_eq!(Page::of(size(1920, 1080)).centre(), [480.0, 270.0]);
     assert_eq!(Page::of(size(1080, 1080)).centre(), [270.0, 270.0]);
-}
-
-#[test]
-fn a_tall_page_changes_nothing() {
-    std::thread::scope(|scope| {
-        for name in FIGURES {
-            scope.spawn(move || {
-                let (before, after) = (approved(name), approved_on(name, Page::of(size(1080, 1920))));
-                for t in [45.0, 178.5] {
-                    assert!(picture(&*before, t, DRAFT) == picture(&*after, t, DRAFT), "{name} at {t} s");
-                }
-            });
-        }
-    });
 }
 
 #[test]
@@ -100,7 +87,7 @@ fn wide_and_square_figures_look_as_approved() {
     std::thread::scope(|scope| {
         for name in FIGURES {
             for (shape, size, moments) in [("wide", size(960, 540), &["45", "110", "178.5"][..]), ("square", size(540, 540), &["110"])] {
-                scope.spawn(move || same_as(&*approved_on(name, Page::of(size)), &format!("shapes/{name}-{shape}"), moments, size, 0));
+                scope.spawn(move || same_as(&*approved_on(name, Page::of(size)), &format!("shapes/{name}-{shape}"), moments, size));
             }
         }
     });

@@ -6,7 +6,7 @@ use strumline::video::{DRAFT, picture};
 
 #[test]
 fn it_looks_like_the_approved_sketch() {
-    same_as_sketch(&*approved("one-line"), "line", 0);
+    same_as_sketch("one-line");
 }
 
 #[test]

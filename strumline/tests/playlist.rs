@@ -34,21 +34,21 @@ fn refusal(text: &str) -> String {
 }
 
 #[test]
-fn the_example_in_the_design_is_read() {
-    let text = r##"scene=lake  join=6  filename=on
+fn a_playlist_with_settings_for_all_and_for_each_song_is_read() {
+    let text = r##"scene=lake  join=6  fps=30
 
-"Midnight Ferry.wav"      visual=ring  colour=ember      size=1.2
-"Balcony Rain Lull.wav"   visual=fern  colour=moonlight  part=0:20-2:40  light=0.8
-"Aisle of Yesterday.wav"  visual=curl  colour=#ff5a3c+#ffc9a8  scene=forest
+"Song A.wav"  visual=ring  colour=ember      size=1.2
+"Song B.wav"  visual=fern  colour=moonlight  part=0:20-2:40  x=0.3
+"Song C.wav"  visual=curl  colour=#ff5a3c+#ffc9a8  scene=forest
 "##;
     let list = Playlist::read(text).unwrap();
-    assert_eq!(list.all(), &group(&[("scene", "lake"), ("join", "6"), ("filename", "on")]));
+    assert_eq!(list.all(), &group(&[("scene", "lake"), ("join", "6"), ("fps", "30")]));
     assert_eq!(
         list.songs(),
         [
-            song("Midnight Ferry.wav", &[("visual", "ring"), ("colour", "ember"), ("size", "1.2")]),
-            song("Balcony Rain Lull.wav", &[("visual", "fern"), ("colour", "moonlight"), ("part", "0:20-2:40"), ("light", "0.8")]),
-            song("Aisle of Yesterday.wav", &[("visual", "curl"), ("colour", "#ff5a3c+#ffc9a8"), ("scene", "forest")]),
+            song("Song A.wav", &[("visual", "ring"), ("colour", "ember"), ("size", "1.2")]),
+            song("Song B.wav", &[("visual", "fern"), ("colour", "moonlight"), ("part", "0:20-2:40"), ("x", "0.3")]),
+            song("Song C.wav", &[("visual", "curl"), ("colour", "#ff5a3c+#ffc9a8"), ("scene", "forest")]),
         ]
     );
     assert_eq!(list.text(), text);

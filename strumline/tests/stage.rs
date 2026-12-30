@@ -167,8 +167,8 @@ fn write_png(file: &std::path::Path, pixels: impl Iterator<Item = f64>) {
     encoder.write_header().unwrap().write_image_data(&pixels.map(|v| v.round() as u8).collect::<Vec<_>>()).unwrap();
 }
 
-/// With SHOW=1 it always saves the pictures it compares.
 /// Compares two moments with pictures of the approved look, made by the program that drew the scenes before this one.
+/// With SHOW=1 it always saves the pictures it compares.
 fn like_reference(place: Place, figure: &str, name: &str, most: f64) {
     if gpu().is_none() {
         return;

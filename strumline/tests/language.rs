@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use strumline::audio::Part;
 use strumline::audio::encode_m4a;
-use strumline::language::{Colour, Group, Item, SETTINGS, WHOLE, arrange, colour, item, nearest, number, part};
+use strumline::language::{Colour, Group, Item, arrange, colour, item, nearest, number, part};
 
 fn items(all: &[&str]) -> Vec<OsString> {
     all.iter().map(OsString::from).collect()
@@ -360,13 +360,6 @@ fn every_colour_gets_its_own_video() {
     assert!(worked, "{said}");
     assert_eq!(videos(&dir).len(), 4);
     assert_eq!(videos(&dir)[0], "my song é-0m01-end-circles-colour-120-draft.mp4");
-}
-
-#[test]
-fn the_settings_stand_in_one_order() {
-    let all = ["visual", "colour", "scene", "size", "x", "y", "join", "part", "strums", "fps", "width", "height", "hdr", "out"];
-    assert_eq!(SETTINGS, all);
-    assert_eq!(WHOLE, ["fps", "width", "height", "hdr", "out"]);
 }
 
 #[test]

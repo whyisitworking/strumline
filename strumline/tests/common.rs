@@ -90,13 +90,12 @@ pub fn save_png(pixels: &[u8], size: Size, file: &std::path::Path) {
 }
 
 /// Compares eight moments with pictures of the approved look, which this tool drew itself from the same timings on 30 December 2026.
-/// `changed` little squares, of 4608, may differ where a visual was improved on purpose.
-pub fn same_as_sketch(scene: &dyn Scene, name: &str, changed: usize) {
-    same_as(scene, &format!("sketches/{name}"), &["3", "20", "45", "80", "110", "150", "168", "178.5"], DRAFT, changed);
+pub fn same_as_sketch(figure: &str) {
+    same_as(&*approved(figure), &format!("sketches/{figure}"), &["3", "20", "45", "80", "110", "150", "168", "178.5"], DRAFT);
 }
 
 /// Compares moments with the pictures `tests/<name>-<moment>.png`. What it draws itself is saved in the test folder.
-pub fn same_as(scene: &dyn Scene, name: &str, moments: &[&str], size: Size, changed: usize) {
+pub fn same_as(scene: &dyn Scene, name: &str, moments: &[&str], size: Size) {
     let dir = folder(&name.replace('/', "-"));
     let (w, h) = (size.width as usize, size.height as usize);
     let info = ImageInfo::new((size.width, size.height), ColorType::BGRA8888, AlphaType::Premul, None);
@@ -126,7 +125,7 @@ pub fn same_as(scene: &dyn Scene, name: &str, moments: &[&str], size: Size, chan
         }
     }
     println!("{name}: {squares} small squares differ");
-    assert!(worst < 0.25 && squares <= changed, "{worst} {squares}");
+    assert!(worst < 0.25 && squares == 0, "{worst} {squares}");
 }
 
 struct Song {
