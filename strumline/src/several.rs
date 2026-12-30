@@ -1,5 +1,5 @@
 //! Playlists: several songs in one video, from the command or a `.playlist` file to the finished video.
-use crate::{Asked, Cli, Visual, Wish, ask, check_out, draw, label_of_video, page, sound};
+use crate::{Asked, Cli, Visual, Wish, ask, check_out, draw, label_of_video, page, show_drawn, show_flicker, sound};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,7 +11,7 @@ use strumline::bright::Bright;
 use strumline::draw::Scene;
 use strumline::figure::FEWEST;
 use strumline::film::Film;
-use strumline::flicker::{Flicker, LIMIT};
+use strumline::flicker::Flicker;
 use strumline::language::{Colour, Group, Item, arrange, colour, command, item, number, part_value};
 use strumline::loudness;
 use strumline::parts::{self, Parts};
@@ -138,6 +138,17 @@ fn text_of(path: &Path) -> Result<String> {
     Ok(text.to_owned())
 }
 
+/// Settings with each file in them written as `name` says.
+fn with_files(group: &Group, name: impl Fn(&Path) -> Result<PathBuf>) -> Result<Group> {
+    let mut group = group.clone();
+    for setting in ["strums", "out"] {
+        if let Some(value) = group.get_mut(setting).filter(|value| !value.is_empty()) {
+            *value = text_of(&name(Path::new(value))?)?;
+        }
+    }
+    Ok(group)
+}
+
 /// A new playlist for a command, with each file written as it is found from the playlist's folder.
 fn playlist_of(all: &Group, songs: &[(PathBuf, Group)], folder: &Path) -> Result<Playlist> {
     // Relative where the file lies in or under the folder.
@@ -145,38 +156,20 @@ fn playlist_of(all: &Group, songs: &[(PathBuf, Group)], folder: &Path) -> Result
         let full = std::path::absolute(path)?;
         Ok(full.strip_prefix(folder).map(Path::to_owned).unwrap_or(full))
     };
-    let settings = |group: &Group| -> Result<Group> {
-        let mut group = group.clone();
-        for name in ["strums", "out"] {
-            if let Some(value) = group.get_mut(name).filter(|value| !value.is_empty()) {
-                *value = text_of(&written(Path::new(value))?)?;
-            }
-        }
-        Ok(group)
-    };
-    let songs = songs.iter().map(|(song, own)| Ok((written(song)?, settings(own)?))).collect::<Result<Vec<_>>>()?;
-    Playlist::new(&settings(all)?, &songs)
+    let songs = songs.iter().map(|(song, own)| Ok((written(song)?, with_files(own, written)?))).collect::<Result<Vec<_>>>()?;
+    Playlist::new(&with_files(all, written)?, &songs)
 }
 
 /// The settings of a playlist file, with each file as it is found from anywhere.
 fn resolve(playlist: &Playlist, folder: &Path, file: &Path) -> Result<(Group, Vec<(PathBuf, Group)>)> {
-    let found = |path: &Path| std::path::absolute(folder.join(path));
-    let settings = |group: &Group| -> Result<Group> {
-        let mut group = group.clone();
-        for name in ["strums", "out"] {
-            if let Some(value) = group.get_mut(name).filter(|value| !value.is_empty()) {
-                *value = text_of(&found(Path::new(value))?)?;
-            }
-        }
-        Ok(group)
-    };
+    let found = |path: &Path| Ok(std::path::absolute(folder.join(path))?);
     let mut songs = Vec::new();
     for (song, own) in playlist.songs() {
         let name = file.file_name().unwrap_or_default().display();
         ensure!(!song.as_os_str().is_empty(), "A song in {name} has no name. Write the name of its file between the quotes.");
-        songs.push((found(song)?, settings(own)?));
+        songs.push((found(song)?, with_files(own, found)?));
     }
-    Ok((settings(playlist.all())?, songs))
+    Ok((with_files(playlist.all(), found)?, songs))
 }
 
 /// Settings written one way only, so that two that mean the same are the same text. For the playlist file, `normal`
@@ -540,12 +533,7 @@ fn render(asked: Asked, plan: Plan, mut kept: Kept) -> Result<()> {
         }
     }
     parts.keep_only(&keys)?;
-    let much = if worst.worst > LIMIT {
-        format!(". TOO MUCH, around {}:{:02}", worst.at as u64 / 60, worst.at as u64 % 60)
-    } else {
-        String::new()
-    };
-    println!("Flicker: at worst {:.1}% of the picture flashes fast (limit {LIMIT}%){much}", worst.worst);
+    show_flicker(worst.worst, worst.at);
     println!("Video:   {}", video.display());
     println!("Pieces:  {} ({:.0} MB). They can be deleted at any time.", folder.display(), parts.bytes()? as f64 / 1e6);
     Ok(())
@@ -602,13 +590,8 @@ fn draw_missing(asked: &Asked, plan: &Plan, parts: &Parts, missing: &[(&Piece, &
         };
         let film = if asked.hdr { Box::new(Bright(film)) } else { film };
         parts.make(key, |out| {
-            let flicker = draw_pictures(&*film, piece.first..piece.first + piece.frames, size, out, |done, _| {
-                let done = before + done;
-                if done * 100 / all != (done - 1) * 100 / all {
-                    print!("\rDrawing: {}%", done * 100 / all);
-                    let _ = std::io::stdout().flush();
-                }
-            })?;
+            let flicker =
+                draw_pictures(&*film, piece.first..piece.first + piece.frames, size, out, |done, _| show_drawn(before + done, all))?;
             // Kept beside the piece, so that a run that continues can tell of the whole video.
             std::fs::write(parts.file(key).with_extension("json"), serde_json::to_string(&(flicker.worst, flicker.at))?)?;
             Ok(())

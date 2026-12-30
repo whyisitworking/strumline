@@ -14,7 +14,7 @@ use strumline::fern::Fern;
 use strumline::film::Film;
 use strumline::flicker::LIMIT;
 use strumline::language::{
-    Colour, Group, Item, PLACING, SETTINGS, WHOLE, arrange, colour, command, fps, hdr, item, nearest, number, part, part_value, scene,
+    Colour, Group, Item, PLACING, SETTINGS, WHOLE, arrange, colour, command, fps, hdr, item, number, part, part_value, scene, unknown,
 };
 use strumline::look::Look;
 use strumline::loudness;
@@ -90,10 +90,7 @@ impl Visual {
         }
         let names: Vec<String> = Visual::value_variants().iter().map(|v| v.name()).chain(["auto".into()]).collect();
         let known: Vec<&str> = names.iter().map(String::as_str).collect();
-        match nearest(value, &known) {
-            Some(near) => bail!("There is no figure called {value}. Did you mean {near}?"),
-            None => bail!("There is no figure called {value}. There are {}.", known.join(", ")),
-        }
+        Err(unknown("figure", value, &known))
     }
 }
 
@@ -138,10 +135,7 @@ fn check(name: &str, value: &str) -> Result<()> {
         "part" => drop(part(value)?),
         // Files are looked for once it is known which settings count.
         "strums" | "out" => {}
-        _ => match nearest(name, &SETTINGS) {
-            Some(near) => bail!("There is no setting called {name}. Did you mean {near}?"),
-            None => bail!("There is no setting called {name}. There are {}.", SETTINGS.join(", ")),
-        },
+        _ => return Err(unknown("setting", name, &SETTINGS)),
     }
     Ok(())
 }
@@ -237,35 +231,7 @@ fn ask(mut all: Group, mut songs: Vec<(PathBuf, Group)>, cli: &Cli) -> Result<As
         }
     }
 
-    let h = &cli.hearing;
-    let cut = h.from.is_some() || h.to.is_some();
-    if cli.visual.is_some() || cli.colour.is_some() || cut || h.strums_from.is_some() {
-        ensure!(
-            !several,
-            "Options such as --visual are for one song. With several songs, write settings such as visual=ring after a song."
-        );
-        if !all.is_empty() {
-            // The same command with settings, where every option has one and none is said twice.
-            let mut written = all.clone();
-            // --colour has no setting, and a part must end after it starts.
-            let mut clear = cli.colour.is_none() && h.to.is_none_or(|to| to > h.from.unwrap_or(0.0));
-            let mut say = |name: &str, value: String| clear &= written.insert(name.into(), value).is_none();
-            if let Some(visual) = cli.visual {
-                say("visual", visual.name());
-            }
-            if cut {
-                let part = Part { from: h.from.unwrap_or(0.0), to: h.to };
-                say("part", part_value(&part));
-            }
-            if let Some(track) = &h.strums_from {
-                say("strums", track.display().to_string());
-            }
-            let refusal = "Use either options such as --visual or settings such as visual=ring, not both.";
-            ensure!(clear, "{refusal}");
-            bail!("{refusal} With settings: {}", command(&songs[0].0, &written));
-        }
-    }
-
+    one_way(&all, &songs, cli)?;
     let mut wishes: Vec<Wish> = Vec::new();
     for (song, own) in &songs {
         let mut settings = all.clone();
@@ -275,37 +241,7 @@ fn ask(mut all: Group, mut songs: Vec<(PathBuf, Group)>, cli: &Cli) -> Result<As
             wishes.first().is_none_or(|first| first.place == place),
             "A scene for each song is not ready yet. Put scene= before the first song."
         );
-        let mut spot = layout::Wish::default();
-        for name in PLACING {
-            let Some(value) = settings.get(name) else { continue };
-            if place.is_none() {
-                ensure!(!several, "{name} needs a scene. For example, write scene=lake before the first song.");
-                let example = Group::from([("scene".into(), "lake".into()), (name.into(), value.clone())]);
-                bail!("{name} needs a scene. For example: {}", command(song, &example));
-            }
-            let value = number(name, value)?;
-            match name {
-                "size" => spot.size = value,
-                "x" => spot.x = Some(value),
-                _ => spot.y = Some(value),
-            }
-        }
-        // An empty file name is the same as none.
-        let file = |name: &str| settings.get(name).filter(|value| !value.is_empty()).map(PathBuf::from);
-        wishes.push(Wish {
-            song: song.clone(),
-            visual: settings.get("visual").map(|value| Visual::read(value)).transpose()?.unwrap_or(cli.visual),
-            colour: settings.get("colour").map(|value| colour(value)).transpose()?.filter(|colour| *colour != Colour::Auto),
-            turn: cli.colour.unwrap_or(0),
-            place,
-            spot,
-            part: match settings.get("part") {
-                Some(value) => part(value)?,
-                None => Part { from: h.from.unwrap_or(0.0), to: h.to },
-            },
-            strums: file("strums").or_else(|| h.strums_from.clone()),
-            join: settings.get("join").map(|value| number("join", value)).transpose()?.unwrap_or(4.0),
-        });
+        wishes.push(wish(song, &settings, place, several, cli)?);
     }
 
     let scene = wishes[0].place.is_some();
@@ -318,8 +254,9 @@ fn ask(mut all: Group, mut songs: Vec<(PathBuf, Group)>, cli: &Cli) -> Result<As
     ensure!(!several || !cli.preview, "--preview is for one song. Leave it out, or give one song.");
     ensure!(!several || cli.still.is_empty(), "--still is for one song. Leave it out, or give one song.");
 
-    // The options' track is checked when it is heard, as it always was.
-    let tracks: Vec<&PathBuf> = wishes.iter().filter_map(|wish| wish.strums.as_ref()).filter(|_| h.strums_from.is_none()).collect();
+    // This speaks of strums=. The track of --strums-from is looked for when it is heard.
+    let tracks: Vec<&PathBuf> =
+        wishes.iter().filter_map(|wish| wish.strums.as_ref()).filter(|_| cli.hearing.strums_from.is_none()).collect();
     for track in &tracks {
         ensure!(
             track.is_file(),
@@ -335,6 +272,71 @@ fn ask(mut all: Group, mut songs: Vec<(PathBuf, Group)>, cli: &Cli) -> Result<As
         check_out(out, &songs, &tracks, saves && !cli.force)?;
     }
     Ok(Asked { songs: wishes, size, hdr, shape, out })
+}
+
+/// Refuses options together with settings, and options for several songs.
+fn one_way(all: &Group, songs: &[(PathBuf, Group)], cli: &Cli) -> Result<()> {
+    let h = &cli.hearing;
+    let cut = h.from.is_some() || h.to.is_some();
+    if cli.visual.is_none() && cli.colour.is_none() && !cut && h.strums_from.is_none() {
+        return Ok(());
+    }
+    ensure!(
+        songs.len() == 1,
+        "Options such as --visual are for one song. With several songs, write settings such as visual=ring after a song."
+    );
+    if all.is_empty() {
+        return Ok(());
+    }
+    // The same command with settings, where every option has one and none is said twice.
+    let mut written = all.clone();
+    // --colour has no setting, and a part must end after it starts.
+    let mut clear = cli.colour.is_none() && h.to.is_none_or(|to| to > h.from.unwrap_or(0.0));
+    let mut say = |name: &str, value: String| clear &= written.insert(name.into(), value).is_none();
+    if let Some(visual) = cli.visual {
+        say("visual", visual.name());
+    }
+    if cut {
+        say("part", part_value(&h.part()));
+    }
+    if let Some(track) = &h.strums_from {
+        say("strums", track.display().to_string());
+    }
+    let refusal = "Use either options such as --visual or settings such as visual=ring, not both.";
+    ensure!(clear, "{refusal}");
+    bail!("{refusal} With settings: {}", command(&songs[0].0, &written))
+}
+
+/// What is asked for one song, by its settings and those for all songs together.
+fn wish(song: &Path, settings: &Group, place: Option<Place>, several: bool, cli: &Cli) -> Result<Wish> {
+    let mut spot = layout::Wish::default();
+    for name in PLACING {
+        let Some(value) = settings.get(name) else { continue };
+        if place.is_none() {
+            ensure!(!several, "{name} needs a scene. For example, write scene=lake before the first song.");
+            let example = Group::from([("scene".into(), "lake".into()), (name.into(), value.clone())]);
+            bail!("{name} needs a scene. For example: {}", command(song, &example));
+        }
+        let value = number(name, value)?;
+        match name {
+            "size" => spot.size = value,
+            "x" => spot.x = Some(value),
+            _ => spot.y = Some(value),
+        }
+    }
+    // An empty file name is the same as none.
+    let strums = settings.get("strums").filter(|value| !value.is_empty()).map(PathBuf::from);
+    Ok(Wish {
+        song: song.to_owned(),
+        visual: settings.get("visual").map(|value| Visual::read(value)).transpose()?.unwrap_or(cli.visual),
+        colour: settings.get("colour").map(|value| colour(value)).transpose()?.filter(|colour| *colour != Colour::Auto),
+        turn: cli.colour.unwrap_or(0),
+        place,
+        spot,
+        part: settings.get("part").map(|value| part(value)).transpose()?.unwrap_or(cli.hearing.part()),
+        strums: strums.or_else(|| cli.hearing.strums_from.clone()),
+        join: settings.get("join").map(|value| number("join", value)).transpose()?.unwrap_or(4.0),
+    })
 }
 
 /// Refuses a place where the video cannot or should not be saved.
@@ -454,6 +456,24 @@ struct Hearing {
     listen_again: bool,
 }
 
+impl Hearing {
+    fn part(&self) -> Part {
+        Part { from: self.from.unwrap_or(0.0), to: self.to }
+    }
+}
+
+/// Finds the strums, and saves a copy of the song with a click on each one.
+fn click(song: &Path, hearing: &Hearing) -> Result<()> {
+    let (part, strums) = (hearing.part(), hearing.strums_from.as_deref());
+    let timing = hear(song, &part, strums, hearing.listen_again)?;
+    let mut sound = sound(song, &part, SOUND_RATE)?;
+    add_clicks(&mut sound, SOUND_RATE, 2, &timing.strums);
+    let clicks = beside(song, &part, strums, "-clicks.m4a");
+    encode_m4a(&sound, SOUND_RATE, 2, &clicks)?;
+    println!("Clicks:  {}", clicks.display());
+    Ok(())
+}
+
 /// The timings of a part of the song.
 fn hear(song: &Path, part: &Part, strums: Option<&Path>, again: bool) -> Result<Timing> {
     let (timing, saved) = listen(song, part, strums, again)?;
@@ -474,20 +494,27 @@ fn sound(song: &Path, part: &Part, rate: u32) -> Result<Vec<f32>> {
     Ok(sound)
 }
 
+/// Tells how much is drawn, each time it is another percent.
+fn show_drawn(done: usize, all: usize) {
+    if done * 100 / all != (done - 1) * 100 / all {
+        print!("\rDrawing: {}%", done * 100 / all);
+        let _ = std::io::stdout().flush();
+    }
+}
+
+/// Tells how much of the picture flashes at worst, and where in the song or video if it is too much.
+fn show_flicker(worst: f64, at: f64) {
+    let at = at as u64;
+    let much = if worst > LIMIT { format!(". TOO MUCH, around {}:{:02}", at / 60, at % 60) } else { String::new() };
+    println!("Flicker: at worst {worst:.1}% of the picture flashes fast (limit {LIMIT}%){much}");
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    if let Some(Command::Update) = cli.command {
-        return update();
-    }
-    if let Some(Command::Listen { song, hearing }) = cli.command {
-        let part = Part { from: hearing.from.unwrap_or(0.0), to: hearing.to };
-        let timing = hear(&song, &part, hearing.strums_from.as_deref(), hearing.listen_again)?;
-        let mut sound = sound(&song, &part, SOUND_RATE)?;
-        add_clicks(&mut sound, SOUND_RATE, 2, &timing.strums);
-        let clicks = beside(&song, &part, hearing.strums_from.as_deref(), "-clicks.m4a");
-        encode_m4a(&sound, SOUND_RATE, 2, &clicks)?;
-        println!("Clicks:  {}", clicks.display());
-        return Ok(());
+    match &cli.command {
+        Some(Command::Update) => return update(),
+        Some(Command::Listen { song, hearing }) => return click(song, hearing),
+        None => {}
     }
     if let Some(file) = several::given_file(&cli.items)? {
         return several::from_file(&cli, &file);
@@ -536,18 +563,11 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let out = out.unwrap_or_else(|| name(".mp4"));
-    let saved = save(&*film, &sound(song, &part, SOUND_RATE)?, timing.end, size, &out, |done, all| {
-        if done * 100 / all != (done - 1) * 100 / all {
-            print!("\rDrawing: {}%", done * 100 / all);
-            let _ = std::io::stdout().flush();
-        }
-    });
+    let saved = save(&*film, &sound(song, &part, SOUND_RATE)?, timing.end, size, &out, show_drawn);
     println!();
     let flicker = saved?;
     if place.is_some() {
-        let at = (part.from + flicker.at) as u64;
-        let much = if flicker.worst > LIMIT { format!(". TOO MUCH, around {}:{:02}", at / 60, at % 60) } else { String::new() };
-        println!("Flicker: at worst {:.1}% of the picture flashes fast (limit {LIMIT}%){much}", flicker.worst);
+        show_flicker(flicker.worst, part.from + flicker.at);
     }
     println!("Video:   {}", out.display());
     Ok(())
