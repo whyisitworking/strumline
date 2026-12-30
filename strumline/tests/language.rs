@@ -373,14 +373,14 @@ fn every_colour_gets_its_own_video() {
 }
 
 #[test]
-fn a_join_is_from_1_to_10_seconds() {
+fn a_join_is_from_1_to_20_seconds() {
     for (text, value) in [("1", 1.0), ("4", 4.0), ("2.5", 2.5), ("10", 10.0)] {
         assert_eq!(number("join", text).unwrap(), value, "{text}");
     }
-    let write = "Write a number from 1 to 10, for example join=4";
+    let write = "Write a number from 1 to 20, for example join=4";
     let said = |value: &str| number("join", value).unwrap_err().to_string();
     assert_eq!(said("0.9"), format!("join=0.9 cannot be used. {write}"));
-    assert_eq!(said("10.1"), format!("join=10.1 cannot be used. {write}"));
+    assert_eq!(said("20.1"), format!("join=20.1 cannot be used. {write}"));
     assert_eq!(said("4s"), format!("join=4s cannot be read. {write}"));
 }
 
@@ -468,9 +468,9 @@ fn new_settings_are_checked_before_anything_is_drawn() {
         (&["song.mp3", "join=4", "two.mp3"], first.into()),
         (&["join=1", "song.mp3", "join=4", "two.mp3"], first.into()),
         (&["song.mp3", "two.mp3", "join=1"], ALL_RIGHT.into()),
-        (&["song.mp3", "two.mp3", "join=10"], ALL_RIGHT.into()),
+        (&["song.mp3", "two.mp3", "join=20"], ALL_RIGHT.into()),
         (&["join=4", "song.mp3", "two.mp3"], ALL_RIGHT.into()),
-        (&["song.mp3", "two.mp3", "join=11"], "join=11 cannot be used. Write a number from 1 to 10, for example join=4".into()),
+        (&["song.mp3", "two.mp3", "join=21"], "join=21 cannot be used. Write a number from 1 to 20, for example join=4".into()),
         (&["song.mp3", "part=2:00-1:00"], "part=2:00-1:00 cannot be used. The end has to be later than the start, for example part=0:20-2:40".into()),
         (&["song.mp3", "strums=gone.mp3"], no_track("gone.mp3")),
         (&["song.mp3", "strums=folder.mp4"], no_track("folder.mp4")),

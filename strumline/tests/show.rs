@@ -19,12 +19,18 @@ const TALL: Size = Size { width: 270, height: 480, fps: 30 };
 
 /// Songs of 4 s each, with joins of 2 s.
 fn songs(number: usize) -> Timeline {
-    let songs: Vec<Song> = (0..number).map(|i| Song { name: format!("song {i}"), end: 4.0, join: 2.0 }).collect();
+    let songs: Vec<Song> = (0..number).map(|i| Song { name: format!("song {i}"), end: 4.0, join: 2.0, moves: false }).collect();
     Timeline::new(&songs, 30).unwrap()
 }
 
 /// The first join is from 3 s to 5 s.
 const MIDDLE: f64 = 4.0;
+
+/// Two songs of 4 s in different scenes. The change is from picture 48 to 135, and the second song starts at picture 111.
+fn change_of_scene() -> Timeline {
+    let song = |moves| Song { name: "song".into(), end: 4.0, join: 2.9, moves };
+    Timeline::new(&[song(false), song(true)], 30).unwrap()
+}
 
 #[test]
 fn one_figure_on_black_is_passed_on_unchanged() {
@@ -60,7 +66,7 @@ fn a_join_on_black_adds_light() {
 
 fn stage_and_actors(figures: Vec<(Box<dyn Scene>, Wish)>, place: Place, end: f64) -> (Stage, Vec<Actor>) {
     let stage = Stage::empty(place, end, SMALL).unwrap().without_grain();
-    let actors = figures.into_iter().map(|(figure, wish)| stage.actor(figure, 4.0, 1.0, &wish)).collect();
+    let actors = figures.into_iter().map(|(figure, wish)| stage.actor(figure, 4.0, 2.5, &wish)).collect();
     (stage, actors)
 }
 
@@ -249,7 +255,7 @@ fn a_change_of_scene_fades_from_one_place_to_the_other() {
     // A dark scene from Blender, and a light one that is drawn.
     let (hall, first) = place(Place::Hall, Box::new(Ring::from_timing(&song, 200.0)));
     let (chart, second) = place(Place::StarChart, Box::new(Fern::new(&song.strums, 4.0, 0.0)));
-    let timeline = songs(2);
+    let timeline = change_of_scene();
     let both = InScenes { timeline: &timeline, scenes: vec![(&hall, vec![(0, &first[0])]), (&chart, vec![(1, &second[0])])] };
     assert!(both.has_grain());
     let alone = |song: usize, t: f64, strength: f64| {
@@ -257,37 +263,38 @@ fn a_change_of_scene_fades_from_one_place_to_the_other() {
         (stage, [Role { actor, inside: timeline.inside(song, t), strength }])
     };
     let picture = |song: usize, t: f64| {
-        let (stage, role) = alone(song, t, 1.0);
+        let (stage, role) = alone(song, t, timeline.alone(song, t));
         stage.with(&role, t, SMALL).unwrap()
     };
     let light = |song: usize, t: f64| {
-        let (stage, role) = alone(song, t, 1.0);
+        let (stage, role) = alone(song, t, timeline.alone(song, t));
         stage.light_with(&role, t, SMALL).unwrap()
     };
 
-    // Before, at the first picture, and after: one scene alone, with its figure at full strength.
-    for (song, number) in [(0, 60), (0, 90), (1, 150), (1, 200)] {
+    // Before, at the first picture, and after: one scene alone, with its figure as bright as the timeline says.
+    for (song, number) in [(0, 30), (0, 48), (1, 135), (1, 200)] {
         let t = number as f64 / 30.0;
         assert!(both.picture(t, SMALL).unwrap() == picture(song, t), "picture {number}");
         assert!(both.light(t, SMALL).unwrap() == light(song, t), "picture {number} in HDR");
     }
     // At the last picture less than a thousandth of the light before is left. In HDR that can be seen beside the brightest lines.
-    let last = 149.0 / 30.0;
+    let last = 134.0 / 30.0;
     assert!(furthest(&both.picture(last, SMALL).unwrap(), &picture(1, last)) <= 1);
     let [ours, new, old] = [both.light(last, SMALL).unwrap(), light(1, last), light(0, last)].map(|picture| bright(&picture));
     assert!(ours.iter().zip(&new).zip(&old).all(|((ours, new), old)| (ours - new).abs() <= (old + new) / 1000.0 + 0.002 * new + 1e-5));
 
-    // In the middle, the mean of the light of both places, without any figure.
+    // In the middle, the mean of the light of both places. Only the first still has its figure.
     let bytes = |picture: &[u8]| linear(picture.iter().map(|v| *v as f32 / 255.0));
     let mean = |[a, b]: [Vec<f32>; 2]| -> Vec<f32> { a.iter().zip(&b).map(|(a, b)| (a + b) / 2.0).collect() };
     let near = |ours: Vec<f32>, wanted: Vec<f32>| {
         ours.iter().zip(&wanted).all(|(a, b)| (a.powf(1.0 / 2.2) - b.powf(1.0 / 2.2)).abs() <= 1.01 / 255.0)
     };
-    let dark = [0, 1].map(|song| alone(song, MIDDLE, 0.0));
-    let wanted = mean(dark.each_ref().map(|(stage, role)| bytes(&stage.with(role, MIDDLE, SMALL).unwrap())));
-    assert!(near(bytes(&both.picture(MIDDLE, SMALL).unwrap()), wanted));
-    let wanted = mean(dark.each_ref().map(|(stage, role)| bright(&stage.light_with(role, MIDDLE, SMALL).unwrap())));
-    assert!(near(bright(&both.light(MIDDLE, SMALL).unwrap()), wanted));
+    let middle = 91.5 / 30.0;
+    assert!(timeline.alone(0, middle) > 0.0 && timeline.alone(1, middle) == 0.0);
+    let wanted = mean([0, 1].map(|song| bytes(&picture(song, middle))));
+    assert!(near(bytes(&both.picture(middle, SMALL).unwrap()), wanted));
+    let wanted = mean([0, 1].map(|song| bright(&light(song, middle))));
+    assert!(near(bright(&both.light(middle, SMALL).unwrap()), wanted));
 }
 
 #[test]
@@ -299,17 +306,17 @@ fn two_figures_in_different_scenes_are_never_seen_together() {
     let nothing = || Box::new(Block { until: -1e9, ..Block::new(0.0, 0.0, 1.0, 1.0) }) as Box<dyn Scene>;
     let place = |place| stage_and_actors(vec![(figure(), Wish::default()), (nothing(), Wish::default())], place, 8.0);
     let [(lake, first), (forest, second)] = [Place::Lake, Place::Forest].map(place);
-    let timeline = songs(2);
+    let timeline = change_of_scene();
     // Each figure can be there or not.
     let film = |a: usize, b: usize| InScenes {
         timeline: &timeline,
         scenes: vec![(&lake, vec![(0, &first[a])]), (&forest, vec![(1, &second[b])])],
     };
     let (both, only_first, only_second) = (film(0, 0), film(0, 1), film(1, 0));
-    for i in (90..=150).step_by(4) {
+    for i in (48..=135).step_by(3).chain([115, 116]) {
         let picture = |film: &InScenes| film.picture(i as f64 / 30.0, SMALL).unwrap();
         let ours = picture(&both);
-        assert!((i <= 120 && ours == picture(&only_first)) || (i >= 120 && ours == picture(&only_second)), "picture {i}");
+        assert!(ours == picture(if i <= 115 { &only_first } else { &only_second }), "picture {i}");
     }
 }
 
@@ -326,27 +333,27 @@ fn a_change_of_scene_has_no_jump() {
     let block = || vec![(Box::new(Block::new(100.0, 200.0, 440.0, 700.0)) as Box<dyn Scene>, Wish::default())];
     let (dark, first) = stage_and_actors(block(), Place::Forest, 8.0);
     let (chart, second) = stage_and_actors(block(), Place::StarChart, 8.0);
-    let timeline = songs(2);
+    let timeline = change_of_scene();
     let film = InScenes { timeline: &timeline, scenes: vec![(&dark, vec![(0, &first[0])]), (&chart, vec![(1, &second[0])])] };
     // The mean step in light from each picture to the next, over the change and a few pictures around it.
     let steps = |pictures: Vec<Vec<f32>>| -> (Vec<f64>, f64) {
         let step = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| (a - b).abs() as f64).sum::<f64>() / a.len() as f64;
         (pictures.windows(2).map(|p| step(&p[0], &p[1])).collect(), step(&pictures[0], pictures.last().unwrap()))
     };
-    let moments = || (84..=156).map(|i| i as f64 / 30.0);
-    let ordinary = moments().map(|t| linear(film.picture(t, SMALL).unwrap().iter().map(|v| *v as f32 / 255.0))).collect();
-    let hdr = moments().map(|t| bright(&film.light(t, SMALL).unwrap())).collect();
+    let moments = || (42..=141).map(|i| i as f64 / 30.0);
+    let ordinary: Vec<Vec<f32>> = moments().map(|t| linear(film.picture(t, SMALL).unwrap().iter().map(|v| *v as f32 / 255.0))).collect();
+    let hdr: Vec<Vec<f32>> = moments().map(|t| bright(&film.light(t, SMALL).unwrap())).collect();
     for (name, pictures) in [("ordinary", ordinary), ("HDR", hdr)] {
         let mean = |picture: &[f32]| picture.iter().map(|v| *v as f64).sum::<f64>() / picture.len() as f64;
         let light = mean(&pictures[0]).max(mean(pictures.last().unwrap()));
         let (steps, all) = steps(pictures);
         // What the scenes move by themselves, before and after.
-        let usual = steps[..5].iter().chain(&steps[67..]).copied().fold(0.0, f64::max);
+        let usual = steps[..5].iter().chain(&steps[93..]).copied().fold(0.0, f64::max);
         let most = steps.iter().copied().fold(0.0, f64::max);
         println!("{name}: at most {most:.5} from one picture to the next, usually {usual:.5}, and {all:.4} in all");
         assert!(all > 0.01, "{name}: {all}");
-        // A figure fades within half of the change while its scene fades as well. Together that goes at most 3.7 sixtieths a picture.
-        assert!(most <= usual + light * 3.7 / 60.0 * 1.1, "{name}: {most}");
+        // Both scenes fade over 87 pictures, and the second figure comes within 19.5. A fade goes at most 1.5 times as fast as a straight line.
+        assert!(most <= usual + light * 1.5 * (2.0 / 87.0 + 1.0 / 19.5), "{name}: {most}");
     }
 }
 
@@ -356,14 +363,14 @@ fn a_change_of_scene_in_two_halves_is_the_same() {
         return;
     }
     let figure = || vec![(Box::new(Fern::new(&strums([0.1, 1.0, 2.0, 3.0]), 4.0, 0.0)) as Box<dyn Scene>, Wish::default())];
-    let timeline = songs(2);
+    let timeline = change_of_scene();
     // Each time with everything made afresh, as by a run that continues.
     let some = |numbers: std::ops::Range<usize>| -> Vec<Vec<u8>> {
         let [(lake, first), (rain, second)] = [Place::Lake, Place::RainWindow].map(|place| stage_and_actors(figure(), place, 8.0));
         let film = InScenes { timeline: &timeline, scenes: vec![(&lake, vec![(0, &first[0])]), (&rain, vec![(1, &second[0])])] };
         numbers.step_by(5).map(|i| film.picture(i as f64 / 30.0, SMALL).unwrap()).collect()
     };
-    assert!(some(90..150) == [some(90..120), some(120..150)].concat());
+    assert!(some(48..135) == [some(48..93), some(93..135)].concat());
 }
 
 /// A film that the graphics chip gives up on after a while.

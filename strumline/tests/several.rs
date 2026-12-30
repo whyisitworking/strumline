@@ -6,6 +6,7 @@ use std::io::BufRead;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
+use strumline::audio::{Part, decode, fade_joins};
 
 /// A song with a strum about every third of a second. Songs with another `kind` sound different.
 fn song(dir: &Path, name: &str, seconds: f64, kind: usize) {
@@ -399,28 +400,31 @@ fn a_playlist_in_a_scene() {
 #[test]
 fn each_song_can_have_its_own_scene() {
     let dir = folder("several-places");
+    // More than 20 s together: a shorter video is drawn again whole when its length changes.
     for (kind, name) in ["a.wav", "b.wav", "c.wav", "d.wav"].iter().enumerate() {
-        song(&dir, name, 2.0, kind);
+        song(&dir, name, 5.5, kind);
     }
     let said = good(&dir, &["scene=hall", "a.wav", "b.wav", "scene=star-chart", "join=1", "--check"]);
     assert!(said.contains("scene=hall\n") && said.contains("scene=star-chart join=1\n"), "{said}");
 
     // A change of scene takes longer, unless join= is written.
     let songs = ["a.wav", "scene=hall", "b.wav", "scene=star-chart", "c.wav", "scene=star-chart", "--check"];
-    for name in ["a.wav", "b.wav", "c.wav"] {
-        song(&dir, name, 9.0, 0);
+    for (name, seconds) in [("a.wav", 13.0), ("b.wav", 7.0), ("c.wav", 3.0)] {
+        song(&dir, name, seconds, 0);
     }
     let said = good(&dir, &songs);
-    assert!(said.contains("scene=star-chart join=8\n") && said.contains("scene=star-chart\n"), "{said}");
-    assert!(!good(&dir, &[&["join=4"], &songs[..]].concat()).contains("join="));
+    assert!(said.contains("scene=star-chart\n") && !said.contains("join="), "{said}");
+    // The table shows join= only where it is not the normal one: 4 for the third song, but not for the second.
+    let said = good(&dir, &[&["join=4"], &songs[..]].concat());
+    assert!(said.contains("scene=star-chart join=4\n") && said.contains("scene=star-chart\n"), "{said}");
     let list = dir.join("several-places.playlist");
     std::fs::write(&list, "a.wav  scene=hall\nb.wav  scene=star-chart\nc.wav  scene=star-chart\n").unwrap();
     let written = |join| ["a.wav", "scene=hall", "b.wav", "scene=star-chart", join, "c.wav", "scene=star-chart", "--check"];
-    good(&dir, &written("join=8"));
+    good(&dir, &written("join=14.5"));
     let why = refused(&dir, &written("join=4"));
-    assert!(why.contains("the command says join=4, and the playlist file says join=8."), "{why}");
+    assert!(why.contains("the command says join=4, and the playlist file says join=14.5."), "{why}");
     for (kind, name) in ["a.wav", "b.wav", "c.wav"].iter().enumerate() {
-        song(&dir, name, 2.0, kind);
+        song(&dir, name, 5.5, kind);
     }
 
     // A command that gives a song another scene than the playlist file does.
@@ -442,11 +446,13 @@ fn each_song_can_have_its_own_scene() {
     // Four songs and three changes, one of them within a scene.
     assert_eq!(drawn(&dir, parts, &command(["scene=hall"; 4])), (7, 7));
     assert!(video("hall").is_file(), "{:?}", names(&dir));
-    // Another scene for one song: that song and its two changes, also when it is the first to differ.
-    assert_eq!(drawn(&dir, parts, &command(["scene=hall", "scene=hall", "scene=star-chart", "scene=hall"])), (3, 7));
-    assert_eq!(probe(&video("mix"), "packet=pts").lines().count(), 240);
+    // Another scene for one song: that song, its two changes, the song before, which has a longer way to go, and the song after,
+    // which comes sooner. The folder stays, also when the song is the first to differ.
+    assert_eq!(drawn(&dir, parts, &command(["scene=hall", "scene=hall", "scene=star-chart", "scene=hall"])), (5, 7));
+    // Two changes of scene, and in each both songs share 3 pictures.
+    assert_eq!(probe(&video("mix"), "packet=pts").lines().count(), 654);
     let changes = command(["scene=hall", "scene=star-chart", "scene=star-chart", "scene=hall"]);
-    assert_eq!(drawn(&dir, parts, &changes), (3, 7));
+    assert_eq!(drawn(&dir, parts, &changes), (5, 7));
 
     // Any piece that is missing is drawn again as it was, whatever the pieces before it left in memory.
     let whole = std::fs::read(video("mix")).unwrap();
@@ -457,6 +463,40 @@ fn each_song_can_have_its_own_scene() {
         }
         assert_eq!(drawn(&dir, parts, &changes), (missing.len(), 7));
         assert!(std::fs::read(video("mix")).unwrap() == whole, "{missing:?}");
+    }
+}
+
+#[test]
+fn both_songs_are_heard_where_they_overlap() {
+    if gpu().is_none() {
+        return;
+    }
+    let dir = folder("several-overlap");
+    song(&dir, "a.wav", 5.0, 0);
+    song(&dir, "b.wav", 4.0, 1);
+    let size = ["width=240", "height=240", "fps=30", "join=2.9"];
+    let songs = ["a.wav", "scene=hall", "part=0:00-0:04", "b.wav", "scene=star-chart"];
+    good(&dir, &[&size[..], &songs].concat());
+    let video = dir.join("several-overlap-mix-240x240-30fps.mp4");
+    assert_eq!(probe(&video, "packet=pts").lines().count(), 231);
+
+    // The first song goes over 72 pictures, and the second starts 9 pictures before its end.
+    let picture = 48_000 / 30 * 2;
+    let part = Part { from: 0.0, to: Some(4.0) };
+    let mut wanted = decode(&dir.join("a.wav"), 48_000, 2, &part).unwrap();
+    fade_joins(&mut wanted, 48_000, 2, &part, [0, 72 * picture / 2]);
+    wanted.resize(231 * picture, 0.0);
+    let second = decode(&dir.join("b.wav"), 48_000, 2, &Part::default()).unwrap();
+    wanted[111 * picture..].iter_mut().zip(&second).for_each(|(sum, s)| *sum += s);
+    let heard = decode(&video, 48_000, 2, &Part::default()).unwrap();
+    // Before, during and after the overlap.
+    for pictures in [60..111, 111..120, 120..220] {
+        let stretch = pictures.start * picture..pictures.end * picture;
+        let energy = |samples: &mut dyn Iterator<Item = f32>| samples.map(|s| (s as f64).powi(2)).sum::<f64>();
+        let off = energy(&mut heard[stretch.clone()].iter().zip(&wanted[stretch.clone()]).map(|(a, b)| a - b));
+        let all = energy(&mut wanted[stretch].iter().copied());
+        println!("pictures {pictures:?}: {:.4} of the sound is off", off / all);
+        assert!(all > 0.0 && off < all * 0.05, "pictures {pictures:?}: {off} of {all}");
     }
 }
 
@@ -473,7 +513,7 @@ fn a_short_rest_after_a_change_of_scene_is_drawn_with_it() {
     let size = ["width=240", "height=240", "fps=30", "join=1"];
     let songs = ["a.wav", "scene=hall", "b.wav", "scene=star-chart", "c.wav", "scene=hall"];
     assert_eq!(drawn(&dir, "several-rest-240x240-30fps.parts", &[&size[..], &songs].concat()), (4, 4));
-    assert_eq!(probe(&dir.join("several-rest-mix-240x240-30fps.mp4"), "packet=pts").lines().count(), 165);
+    assert_eq!(probe(&dir.join("several-rest-mix-240x240-30fps.mp4"), "packet=pts").lines().count(), 159);
 }
 
 #[test]

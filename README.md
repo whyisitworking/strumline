@@ -122,11 +122,13 @@ strumline scene=lake "Song A.wav" visual=ring colour=ember "Song B.wav" "Song C.
 
 This saves `Night songs-lake.mp4` and `Night songs.playlist` next to the songs. Settings before the first song are for all songs, and settings after a song are for that song. A song without a figure or colours gets some that differ from its neighbours'.
 
-Each song can also have its own scene. Where the scene changes, one place fades softly into the other:
+Each song can also have its own scene. Where the scene changes, one place fades slowly into the other:
 
 ```bash
 strumline "Song A.wav" scene=lake "Song B.wav" scene=forest "Song C.wav" scene=forest
 ```
+
+The change takes 14.5 seconds: the first song has 12 seconds to go, and the next one comes within 4. For 1.5 seconds between them both are heard, but the first figure is gone before the next one appears. So each song needs about 16 seconds between two such changes. `join=` makes them shorter or longer.
 
 With more than one scene, the video is called `Night songs-mix.mp4`. Give every song a scene, or none: black and scenes cannot be mixed in one video.
 
@@ -140,7 +142,7 @@ scene=lake
 "Song C.wav"  visual=curl  colour=moss     part=0:30-end
 ```
 
-Then run `strumline "Night songs.playlist" --force`, where `--force` replaces the old video. Only the parts that changed are drawn again. If you stop a run, the same command continues it.
+Then run `strumline "Night songs.playlist" --force`, where `--force` replaces the old video. Only the parts that changed are drawn again. In a scene, these are also all parts after a song that now starts sooner or later, for example because the scene changes before it. If you stop a run, the same command continues it.
 
 Add `--check` to see the times, figures and colours without drawing. Finished pieces are kept in a folder ending in `.parts`, which you can delete at any time.
 
@@ -160,7 +162,7 @@ Settings describe the video, and are written `name=value`. With one song, those 
 | `glow=0.5` | How much the figure brightens on each strum, from 0 for a steady light to 1.5. 1 is normal. It moves the same. In the lake, forest, hall and desert, a high value makes the quiet moments darker instead of the loud ones brighter |
 | `part=0:20-0:50` | Use only this part of the song. `part=0:20-end` goes to its end |
 | `strums=guitar.wav` | Find the strums in a separate track of the same song |
-| `join=6` | With several songs, the seconds of change into this song, from 1 to 10. Normally 4. The sound of the songs does not overlap |
+| `join=6` | With several songs, the seconds of change into this song, from 1 to 20. Normally 4, or 14.5 where the scene changes. In one scene or on black, half of it is before the song and half after, and the sound does not overlap. Where the scene changes, both songs are heard for about a tenth of it. A song that is cut with `part=` fades in and out there, and a whole song keeps its own beginning and end |
 
 These are for the whole video, and always stand before the first song:
 

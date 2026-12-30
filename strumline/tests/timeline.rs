@@ -11,16 +11,22 @@ impl Random {
 }
 
 fn song(name: &str, end: f64, join: f64) -> Song {
-    Song { name: name.into(), end, join }
+    Song { name: name.into(), end, join, moves: false }
 }
 
-/// Songs that are long enough for their joins of 1 to 10 seconds. Some have only just enough.
+/// A song in another scene than the one before it.
+fn moved(name: &str, end: f64, join: f64) -> Song {
+    Song { moves: true, ..song(name, end, join) }
+}
+
+/// Songs that are long enough for their joins of 1 to 20 seconds, in one scene or in several. Some have only just enough.
 fn playlist(random: &mut Random) -> Vec<Song> {
-    let joins: Vec<f64> = (0..=1 + random.below(6)).map(|_| 1.0 + random.below(91) as f64 / 10.0).collect();
+    let joins: Vec<f64> = (0..=1 + random.below(6)).map(|_| 1.0 + random.below(191) as f64 / 10.0).collect();
+    let moves: Vec<bool> = joins.iter().map(|_| random.below(2) == 0).collect();
     (0..joins.len() - 1)
         .map(|i| {
-            let before = if i == 0 { 0.0 } else { joins[i] / 2.0 };
-            let after = if i + 2 == joins.len() { 0.0 } else { joins[i + 1] / 2.0 };
+            let before = if i == 0 { 0.0 } else { joins[i] * if moves[i] { 4.0 / 14.5 } else { 0.5 } };
+            let after = if i + 2 == joins.len() { 0.0 } else { joins[i + 1] * if moves[i + 1] { 12.0 / 14.5 } else { 0.5 } };
             let least = (before + after).max(1.0) + 0.05;
             let more = match random.below(4) {
                 0 => random.below(150) as f64 / 100.0,
@@ -28,7 +34,7 @@ fn playlist(random: &mut Random) -> Vec<Song> {
                 1 => (30.0_f64 * (1 + random.below(3)) as f64 - least + after + random.below(300) as f64 / 100.0 - 1.5).max(0.0),
                 _ => random.below(20_000) as f64 / 100.0,
             };
-            song(&format!("{i}.wav"), least + more, joins[i])
+            Song { moves: moves[i], ..song(&format!("{i}.wav"), least + more, joins[i]) }
         })
         .collect()
 }
@@ -45,9 +51,9 @@ fn three_songs_with_two_joins() {
     assert_eq!(
         timeline.slots,
         [
-            Slot { start: 0, frames: 1200, before: 0, after: 120 },
-            Slot { start: 1200, frames: 1201, before: 120, after: 180 },
-            Slot { start: 2401, frames: 600, before: 180, after: 0 },
+            Slot { start: 0, frames: 1200, join: 0, before: 0, after: 120 },
+            Slot { start: 1200, frames: 1201, join: 240, before: 120, after: 180 },
+            Slot { start: 2401, frames: 600, join: 360, before: 180, after: 0 },
         ]
     );
     assert_eq!(timeline.frames(), 3001);
@@ -61,6 +67,46 @@ fn three_songs_with_two_joins() {
     assert_eq!(timeline.strength(2, 20.0), 0.0);
     assert_eq!(timeline.inside(1, 25.0), 5.0);
     assert_eq!(timeline.inside(1, 18.0), -2.0);
+}
+
+#[test]
+fn another_scene_comes_slowly_and_starts_before_the_song_is_over() {
+    let songs = [song("a", 20.0, 4.0), moved("b", 30.0, 14.5), song("c", 10.0, 4.0)];
+    let timeline = Timeline::new(&songs, 60).unwrap();
+    // 12 s of the first song and 4 s of the second, 1.5 s of them together: 14.5 s in all.
+    assert_eq!(
+        timeline.slots,
+        [
+            Slot { start: 0, frames: 1200, join: 0, before: 0, after: 720 },
+            Slot { start: 1110, frames: 1800, join: 870, before: 240, after: 120 },
+            Slot { start: 2910, frames: 600, join: 240, before: 120, after: 0 },
+        ]
+    );
+    assert_eq!(timeline.frames(), 3510);
+    assert_eq!(timeline.pieces()[..3], [piece(0, 480, &[0]), piece(480, 870, &[0, 1]), piece(1350, 1440, &[1])]);
+    // The scenes are equal in the middle of the change, and the figures change places in the middle of what both songs have.
+    let seen = |frame: f64| [0, 1].map(|song| timeline.strength(song, frame / 60.0));
+    assert_eq!([seen(480.0), seen(915.0), seen(1350.0)], [[1.0, 0.0], [0.5, 0.5], [0.0, 1.0]]);
+    let alone = |frame: f64| [0, 1].map(|song| timeline.alone(song, frame / 60.0));
+    assert_eq!([alone(480.0), alone(1155.0), alone(1350.0)], [[1.0, 0.0], [0.0, 0.0], [0.0, 1.0]]);
+    assert!(alone(1150.0)[0] > 0.0 && alone(1160.0)[1] > 0.0);
+}
+
+#[test]
+fn two_figures_are_never_there_at_once() {
+    let mut random = Random(4);
+    for n in 0..200 {
+        let songs = playlist(&mut random);
+        let fps = if n % 2 == 0 { 30 } else { 60 };
+        let timeline = Timeline::new(&songs, fps).unwrap();
+        for frame in 0..timeline.frames() {
+            let t = frame as f64 / fps as f64;
+            let there: Vec<usize> = (0..songs.len()).filter(|&i| timeline.alone(i, t) > 0.0).collect();
+            assert!(there.len() <= 1, "playlist {n}, frame {frame}: {there:?}");
+            // A figure is there only while its scene is.
+            assert!(there.iter().all(|&i| timeline.strength(i, t) > 0.0), "playlist {n}, frame {frame}: {there:?}");
+        }
+    }
 }
 
 #[test]
@@ -149,7 +195,7 @@ fn strengths_add_up_to_one() {
         let songs = playlist(&mut random);
         let fps = if n % 2 == 0 { 30 } else { 60 };
         let timeline = Timeline::new(&songs, fps).unwrap();
-        let shortest = timeline.slots.iter().skip(1).map(|s| 2 * s.before).min().unwrap_or(usize::MAX);
+        let shortest = timeline.slots.iter().skip(1).map(|s| s.join).min().unwrap_or(usize::MAX);
         let most = (1.5 / shortest as f64 + 1e-9).max(0.02);
         let mut last: Vec<f64> = (0..songs.len()).map(|i| timeline.strength(i, 0.0)).collect();
         for frame in 0..timeline.frames() {

@@ -121,8 +121,10 @@ fn a_cut_song_fades_over_its_half_of_a_change() {
         sound.into_iter().step_by(2).collect::<Vec<f32>>()
     };
     let both = faded(5.0, Some(15.0), [40, 20]);
-    assert_eq!((both[0], both[20], both[40], both[60], both[79], both[89], both[99]), (0.0, 0.5, 1.0, 1.0, 1.0, 0.5, 0.0));
-    assert!(both[..=40].windows(2).all(|w| w[0] < w[1]) && both[79..].windows(2).all(|w| w[0] > w[1]));
+    // A start is there after a second and a half at most. An end takes all of its half.
+    assert_eq!((both[0], both[15], both[60], both[79], both[89], both[99]), (0.0, 1.0, 1.0, 1.0, 0.5, 0.0));
+    assert!((both[3] + both[12] - 1.0).abs() < 1e-6 && both[15..80].iter().all(|v| *v == 1.0));
+    assert!(both[..=15].windows(2).all(|w| w[0] < w[1]) && both[79..].windows(2).all(|w| w[0] > w[1]));
     // A song's own start and end stay as they are, and where nothing comes before or after, the short fade stays.
     assert_eq!(faded(0.0, None, [40, 20]), [1.0; 100]);
     assert_eq!(faded(0.0, Some(10.0), [40, 20])[..80], [1.0; 80]);
