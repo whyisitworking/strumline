@@ -9,7 +9,7 @@ pub mod survey;
 use crate::draw::Scene;
 use crate::film::Film;
 use crate::video::{Size, picture};
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use bytemuck::{Pod, Zeroable};
 use gpu::{Frame, Gpu, Shader, Texture};
 use layout::{Home, Wish, page, window};
@@ -29,6 +29,8 @@ const MIST: [f64; 2] = [16.0, -9.0];
 const MIST_WIDTH: f64 = 2880.0;
 /// The figure is drawn at least this wide and then made smaller. Thin lines would lose light if they were drawn small.
 const DRAWN: f64 = 1080.0;
+/// And at most this wide. A larger figure reaches far beyond the frame.
+const DRAWN_MOST: f64 = 3840.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -186,18 +188,24 @@ impl Stage {
         let home = Home::on_plane(plane);
         let window = window(&home, size);
         let place = page(&home, &wish, &window, size).in_units(&window);
-        let survey = Survey::of(&*figure, end, &place, Some(plane));
-
+        // Asked first, so that nobody waits for a survey that is of no use.
         let gpu = Gpu::new()?;
-        let (tools, plates, backdrop) = gpu.careful(|| {
+        let survey = Survey::of(&*figure, end, &place, Some(plane));
+        let moved = wish.size != 1.0 || wish.x.is_some() || wish.y.is_some();
+        let made = gpu.careful(|| {
             let tools = Tools::new(&gpu);
             let plates = Plates::new(&gpu, &tools, &files, &window, size)?;
-            Ok((tools, plates, Box::new(hall::Hall::prepare(&gpu)?)))
-        })?;
-        let moved = wish.size != 1.0 || wish.x.is_some() || wish.y.is_some();
+            anyhow::Ok((tools, plates, Box::new(hall::Hall::prepare(&gpu)?)))
+        });
+        let too_large =
+            || format!("The graphics chip of this Mac cannot make pictures of {} x {}. Choose a smaller size.", size.width, size.height);
+        let (tools, plates, backdrop) = made.with_context(too_large)??;
         let gain = gain(rules.light, plates.top(&survey.bright));
         let actor = Actor { gain, soft: soft_edges(&rules, &survey, moved), figure, survey };
-        Ok(Stage { gpu, tools, backdrop, plates, rules, home, wish, end, size, grain: GRAIN, figures: vec![actor] })
+        let stage = Stage { gpu, tools, backdrop, plates, rules, home, wish, end, size, grain: GRAIN, figures: vec![actor] };
+        // One picture to try, because a picture needs more than the scene does.
+        stage.gpu.careful(|| stage.draw(0.0, size)).flatten().with_context(too_large)?;
+        Ok(stage)
     }
 
     /// For comparing pictures.
@@ -225,6 +233,12 @@ fn soft_edges(rules: &Rules, survey: &Survey, moved: bool) -> [f32; 2] {
 
 impl Film for Stage {
     fn picture(&self, t: f64, size: Size) -> Vec<u8> {
+        self.draw(t, size).expect("the graphics chip stopped")
+    }
+}
+
+impl Stage {
+    fn draw(&self, t: f64, size: Size) -> Option<Vec<u8>> {
         let (w, h) = (size.width as u32, size.height as u32);
         // The light pictures were cut for one shape of frame.
         debug_assert!((self.size.width * size.height - self.size.height * size.width).abs() <= self.size.width.max(self.size.height) * 2);
@@ -240,12 +254,12 @@ impl Film for Stage {
             mist: MIST.map(|speed| (speed * t).rem_euclid(MIST_WIDTH) as f32),
         };
         // The figures are drawn before the graphics chip is asked for anything.
-        let drawn = page.width.ceil().max(DRAWN) as i32;
+        let drawn = page.width.ceil().clamp(DRAWN, DRAWN_MOST) as i32;
         let drawn = Size { width: drawn, height: (drawn as f64 * 16.0 / 9.0).ceil() as i32, fps: size.fps };
         let figures: Vec<(&Actor, Vec<u8>, Colours)> =
             self.figures.iter().map(|actor| (actor, picture(&*actor.figure, t, drawn), actor.survey.colours(t))).collect();
 
-        self.gpu.frame(size, |frame| {
+        self.gpu.try_frame(size, |frame| {
             let in_units = page.in_units(&window);
             let mut figure = self.tools.dark.clone();
             let mut mix = Mix { faint: [self.rules.faint[0], self.rules.faint[1], self.rules.faint[2], 0.0], colours: Zeroable::zeroed() };

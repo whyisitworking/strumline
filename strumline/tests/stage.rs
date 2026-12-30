@@ -226,3 +226,17 @@ fn a_dark_figure_leaves_faint_light() {
     println!("brightest {brightest}");
     assert!((1..=80).contains(brightest), "{brightest}");
 }
+
+#[test]
+fn a_size_that_is_too_large_is_explained() {
+    if gpu().is_none() {
+        return;
+    }
+    let figure = || Box::new(Block { place: Rect::from_ltrb(100.0, 100.0, 400.0, 400.0), until: 9.0 });
+    let error = Stage::new(Place::Hall, figure(), 1.0, size(40_000, 400), Wish::default()).err().expect("no chip can do this").to_string();
+    assert_eq!(error, "The graphics chip of this Mac cannot make pictures of 40000 x 400. Choose a smaller size.");
+    // A figure much larger than the frame is not drawn larger than anyone can see.
+    let square = size(3840, 3840);
+    let stage = Stage::new(Place::Hall, figure(), 1.0, square, Wish { size: 4.0, x: None, y: None }).unwrap();
+    assert_eq!(stage.picture(0.5, square).len(), 3840 * 3840 * 4);
+}

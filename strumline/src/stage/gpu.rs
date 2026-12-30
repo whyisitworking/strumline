@@ -1,6 +1,6 @@
 //! The graphics chip: runs shaders on pictures and reads the result back.
 use crate::video::Size;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use bytemuck::NoUninit;
 use std::sync::Mutex;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
@@ -59,16 +59,22 @@ impl Gpu {
         compile(&self.device, name, wgsl)
     }
 
-    /// Does work that needs much memory. Without this, too little of it would end the program.
-    pub fn careful<R>(&self, work: impl FnOnce() -> Result<R>) -> Result<R> {
+    /// Does work that the graphics chip may refuse, because of its size or for want of memory, and gives `None` if it does.
+    /// Without this, refused work would end the program.
+    pub fn careful<R>(&self, work: impl FnOnce() -> R) -> Option<R> {
         let memory = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let limits = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let done = work();
         let errors = [pollster::block_on(limits.pop()), pollster::block_on(memory.pop())];
-        if let Some(error) = errors.into_iter().flatten().next() {
-            bail!("The graphics chip cannot make a picture of this size: {error}");
+        match errors.into_iter().flatten().next() {
+            // A mistake in a shader would end here too.
+            Some(why) if cfg!(debug_assertions) => {
+                eprintln!("{why}");
+                None
+            }
+            Some(_) => None,
+            None => Some(done),
         }
-        done
     }
 
     /// A texture that stays. `layers` is 0 for a plain picture.
@@ -112,6 +118,11 @@ impl Gpu {
 
     /// Makes one picture: `body` runs the shaders and says what to show. Many threads can do this at once.
     pub fn frame(&self, size: Size, body: impl FnOnce(&mut Frame)) -> Vec<u8> {
+        self.try_frame(size, body).expect("the graphics chip stopped")
+    }
+
+    /// The same, or `None` if the picture could not be read back.
+    pub fn try_frame(&self, size: Size, body: impl FnOnce(&mut Frame)) -> Option<Vec<u8>> {
         let desk = self.spare.lock().unwrap().pop().unwrap_or_default();
         let length = size.width as u64 * size.height as u64 * 4;
         let result = desk.result.filter(|r| r[0].size() == length).unwrap_or_else(|| {
@@ -127,13 +138,13 @@ impl Gpu {
         frame.dispatch(&self.show, bind, shown.width(), shown.height());
         frame.encoder.copy_buffer_to_buffer(&result[0], 0, &result[1], 0, length);
         let sent = self.queue.submit([frame.encoder.finish()]);
-        result[1].map_async(wgpu::MapMode::Read, .., |done| done.expect("the graphics chip stopped"));
+        result[1].map_async(wgpu::MapMode::Read, .., |_| {});
         self.wait(sent);
-        let pixels = result[1].get_mapped_range(..).expect("the picture is ready").to_vec();
+        let pixels = result[1].get_mapped_range(..).ok()?.to_vec();
         result[1].unmap();
         // Textures that this picture had no use for, such as those of another size, are let go.
         self.spare.lock().unwrap().push(Desk { textures: frame.used, result: Some(result) });
-        pixels
+        Some(pixels)
     }
 
     fn start(&self, spare: Vec<Texture>) -> Frame<'_> {
