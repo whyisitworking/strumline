@@ -21,6 +21,7 @@ cd strumline
 | `skills/glow-scenes/scripts/` | The `compose` command, in Python |
 | `skills/glow-scenes/scenes/` | One folder for each scene |
 | `skills/glow-scenes/SKILL.md` | What Claude reads to use both commands |
+| `TECH_DEBT.md` | Known problems left for later. Add to it when you leave one behind |
 
 ## Before you open a pull request
 
