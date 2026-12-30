@@ -197,6 +197,16 @@ fn the_hall_looks_as_approved() {
 }
 
 #[test]
+fn the_forest_looks_as_approved() {
+    like_reference(Place::Forest, "fern", "forest", 1.5);
+}
+
+#[test]
+fn the_desert_looks_as_approved() {
+    like_reference(Place::Desert, "curl", "desert", 1.5);
+}
+
+#[test]
 fn order_does_not_matter() {
     if gpu().is_none() {
         return;
@@ -225,6 +235,30 @@ fn a_dark_figure_leaves_faint_light() {
     let brightest = picture.chunks_exact(4).flat_map(|p| &p[..3]).max().unwrap();
     println!("brightest {brightest}");
     assert!((1..=80).contains(brightest), "{brightest}");
+}
+
+/// How bright the lit scene is on average when a figure shines, after which almost the whole part is dark or dim.
+fn after_a_dark_part(rest: f32) -> f64 {
+    struct Early(f32);
+    impl Scene for Early {
+        fn draw(&self, canvas: &Canvas, t: f64) {
+            canvas.clear(Color::BLACK);
+            let light = if t < 1.5 { 1.0 } else { self.0 };
+            canvas.draw_rect(Rect::from_ltrb(100.0, 200.0, 440.0, 700.0), &Paint::new(Color4f::new(light, light, light, 1.0), None));
+        }
+    }
+    let picture = stage(Place::Hall, Box::new(Early(rest)), 10.0).picture(1.0, APPROVED);
+    half(&picture).iter().sum::<f64>() / (960.0 * 540.0 * 3.0)
+}
+
+#[test]
+fn a_mostly_silent_song_does_not_flash() {
+    if gpu().is_none() {
+        return;
+    }
+    let [dark, dim, usual] = [0.0, 0.015, 1.0].map(after_a_dark_part);
+    println!("average {dark:.0} after darkness, {dim:.0} after faint light, {usual:.0} when it always shines");
+    assert!(dark > usual * 0.8 && dark < usual * 2.5 && dim > usual * 0.8 && dim < usual * 2.5);
 }
 
 #[test]

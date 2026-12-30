@@ -37,6 +37,13 @@ fn cubic(f: f32) -> [f32; 4] {
 }
 
 impl Noise {
+    /// The noise as a texture of one number for each unit.
+    pub fn texture(&self, gpu: &Gpu) -> Texture {
+        let texture = gpu.keep(self.width as u32, self.height as u32, 0, TextureFormat::R32Float);
+        gpu.fill(&texture, bytemuck::cast_slice(&self.picture()));
+        texture
+    }
+
     /// The noise in units, row by row, from 0 to 1.
     pub fn picture(&self) -> Vec<f32> {
         let mut sum = vec![0.0f32; self.width * self.height];

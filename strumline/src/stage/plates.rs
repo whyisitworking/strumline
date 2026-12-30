@@ -22,6 +22,20 @@ pub struct Files {
     pub depth: &'static [u8],
 }
 
+/// The files in one folder of `strumline/scenes`.
+macro_rules! files {
+    ($folder:literal) => {
+        crate::stage::plates::Files {
+            plates: include_str!(concat!($folder, "/plates.json")),
+            light: include_bytes!(concat!($folder, "/light.mkv")),
+            mask: include_bytes!(concat!($folder, "/mask.png")),
+            sky: include_bytes!(concat!($folder, "/sky.png")),
+            depth: include_bytes!(concat!($folder, "/depth.png")),
+        }
+    };
+}
+pub(super) use files;
+
 /// What `plates.json` says. Lengths are in pixels of the pictures.
 #[derive(Deserialize)]
 struct Facts {
@@ -29,6 +43,7 @@ struct Facts {
     y: f64,
     w: f64,
     h: f64,
+    horizon: f64,
     width: usize,
     height: usize,
     /// What the light pictures have to be multiplied with. The faint light is the last.
@@ -77,6 +92,12 @@ impl Files {
         let facts = self.facts()?;
         let unit = facts.width as f64 / WIDTH;
         Ok([facts.x, facts.y, facts.w, facts.h].map(|v| v / unit))
+    }
+
+    /// How far down the horizon is, in units.
+    pub fn horizon(&self) -> Result<f64> {
+        let facts = self.facts()?;
+        Ok(facts.horizon * WIDTH / facts.width as f64)
     }
 }
 

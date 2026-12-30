@@ -1,9 +1,12 @@
 //! Scenes that a figure lights.
+mod desert;
+mod forest;
 pub mod gpu;
 mod hall;
 pub mod layout;
 mod noise;
 mod plates;
+mod stars;
 pub mod survey;
 
 use crate::draw::Scene;
@@ -12,7 +15,7 @@ use crate::video::{Size, picture};
 use anyhow::{Context, Result, bail};
 use bytemuck::{Pod, Zeroable};
 use gpu::{Frame, Gpu, Shader, Texture};
-use layout::{Home, Wish, page, window};
+use layout::{Home, Window, Wish, page, window};
 use plates::{Mix, Plates};
 use std::f64::consts::TAU;
 use survey::{Colours, Survey, gain};
@@ -27,6 +30,9 @@ const GRAINS: u64 = 7;
 /// How fast the two layers of mist move, in units a second, and how wide they are before they start again.
 const MIST: [f64; 2] = [16.0, -9.0];
 const MIST_WIDTH: f64 = 2880.0;
+/// How many times brighter than its light a scene can get. Songs that are silent for most of the part would flash without this.
+/// No approved pair comes near it.
+const BRIGHTEST: f32 = 5.0;
 /// The figure is drawn at least this wide and then made smaller. Thin lines would lose light if they were drawn small.
 const DRAWN: f64 = 1080.0;
 /// And at most this wide. A larger figure reaches far beyond the frame.
@@ -83,12 +89,26 @@ struct Rules {
 /// A scene behind the figure.
 trait Backdrop: Send + Sync {
     /// Everything that is the same in every picture.
-    fn prepare(gpu: &Gpu) -> Result<Self>
+    fn prepare(gpu: &Gpu, site: &Site) -> Result<Self>
     where
         Self: Sized;
 
     /// The scene with the figure in it, ready for the screen but without the push in and the grain.
     fn draw(&self, frame: &mut Frame, tools: &Tools, view: &View, ground: &Ground, t: f64) -> Texture;
+}
+
+/// Where a scene is looked at from.
+struct Site {
+    window: Window,
+    size: Size,
+    /// How far down the horizon is, in units.
+    horizon: f64,
+}
+
+type Prepare = fn(&Gpu, &Site) -> Result<Box<dyn Backdrop>>;
+
+fn prepare<B: Backdrop + 'static>(gpu: &Gpu, site: &Site) -> Result<Box<dyn Backdrop>> {
+    Ok(Box::new(B::prepare(gpu, site)?))
 }
 
 /// What a scene gets for one picture.
@@ -180,13 +200,16 @@ impl Tools {
 impl Stage {
     /// Makes `figure` ready to be drawn in a scene, until `end` and at `size`.
     pub fn new(place: Place, figure: Box<dyn Scene>, end: f64, size: Size, wish: Wish) -> Result<Stage> {
-        let (files, rules) = match place {
-            Place::Hall => (hall::FILES, hall::RULES),
+        let (files, rules, prepare): (_, _, Prepare) = match place {
+            Place::Hall => (hall::FILES, hall::RULES, prepare::<hall::Hall>),
+            Place::Forest => (forest::FILES, forest::RULES, prepare::<forest::Forest>),
+            Place::Desert => (desert::FILES, desert::RULES, prepare::<desert::Desert>),
             other => bail!("The scene {other:?} is not built yet"),
         };
         let plane = files.plane()?;
         let home = Home::on_plane(plane);
         let window = window(&home, size);
+        let site = Site { window, size, horizon: files.horizon()? };
         let place = page(&home, &wish, &window, size).in_units(&window);
         // Asked first, so that nobody waits for a survey that is of no use.
         let gpu = Gpu::new()?;
@@ -195,12 +218,12 @@ impl Stage {
         let made = gpu.careful(|| {
             let tools = Tools::new(&gpu);
             let plates = Plates::new(&gpu, &tools, &files, &window, size)?;
-            anyhow::Ok((tools, plates, Box::new(hall::Hall::prepare(&gpu)?)))
+            anyhow::Ok((tools, plates, prepare(&gpu, &site)?))
         });
         let too_large =
             || format!("The graphics chip of this Mac cannot make pictures of {} x {}. Choose a smaller size.", size.width, size.height);
         let (tools, plates, backdrop) = made.with_context(too_large)??;
-        let gain = gain(rules.light, plates.top(&survey.bright));
+        let gain = gain(rules.light, plates.top(&survey.bright).max(plates.top(&survey.brightest) / BRIGHTEST));
         let actor = Actor { gain, soft: soft_edges(&rules, &survey, moved), figure, survey };
         let stage = Stage { gpu, tools, backdrop, plates, rules, home, wish, end, size, grain: GRAIN, figures: vec![actor] };
         // One picture to try, because a picture needs more than the scene does.

@@ -22,6 +22,8 @@ pub struct Survey {
     colours: Vec<Colours>,
     /// How bright each patch is in the brighter moments: a fifth of the time it is brighter.
     pub bright: Colours,
+    /// The light of the brightest moment.
+    pub brightest: Colours,
     /// How much light touches the left and right edges of the page at most, from 0 to 1.
     pub sides: f32,
     /// The same for the top and bottom.
@@ -76,6 +78,7 @@ impl Survey {
         Survey {
             colours: colours.collect(),
             bright: std::array::from_fn(|p| std::array::from_fn(|c| percentile(moments.iter().map(|m| m.small[p][c]).collect(), 0.8))),
+            brightest: moments.iter().map(|m| m.small).max_by(|a, b| total(a).total_cmp(&total(b))).unwrap_or([[0.0; 3]; PATCHES]),
             sides: moments.iter().map(|m| m.sides).fold(0.0, f32::max),
             ends: moments.iter().map(|m| m.ends).fold(0.0, f32::max),
         }
@@ -95,6 +98,10 @@ impl Survey {
 /// `top` is how bright those parts are without it.
 pub fn gain(light: f32, top: f32) -> f32 {
     if top > 1e-7 { light / top } else { 0.0 }
+}
+
+fn total(light: &Colours) -> f32 {
+    light.as_flattened().iter().sum()
 }
 
 /// The value that `part` of the values are below.
