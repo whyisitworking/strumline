@@ -2,6 +2,7 @@
 use crate::{Asked, Cli, Visual, Wish, ask, check_out, draw, label_of_video, page, show_drawn, show_flicker, sound};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::Serialize;
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
@@ -17,7 +18,7 @@ use strumline::loudness;
 use strumline::parts::{self, Parts};
 use strumline::pick;
 use strumline::playlist::{Playlist, disagreement};
-use strumline::show::{InScene, OnBlack};
+use strumline::show::{InScenes, OnBlack};
 use strumline::spectrum::RATE;
 use strumline::stage::{Actor, Place, Stage};
 use strumline::timeline::{Piece, Song, Timeline};
@@ -195,7 +196,7 @@ fn plain(all: &Group, songs: &[(PathBuf, Group)], folder: &Path, normal: bool) -
     };
     let mut every = settings(all);
     if normal {
-        // The scene of the first song, which `ask` makes sure is that of all.
+        // `ask` makes sure that all songs have a scene or none has.
         let scene = songs.first().and_then(|(_, own)| own.get("scene")).or(all.get("scene")).is_some_and(|scene| scene != "none");
         // As in `shape`.
         let [width, height] = if scene { ["1920", "1080"] } else { ["1080", "1920"] };
@@ -360,7 +361,6 @@ struct Recipe<'a> {
     program: &'a str,
     size: [i32; 3],
     frames: usize,
-    scene: Option<&'a str>,
     songs: Vec<SongRecipe<'a>>,
     /// In a scene, where in the video the piece is.
     at: Option<usize>,
@@ -375,6 +375,7 @@ struct SongRecipe<'a> {
     strums: Option<&'a str>,
     from: f64,
     to: Option<f64>,
+    scene: Option<&'a str>,
     visual: &'a str,
     colour: &'a str,
     size: f64,
@@ -396,7 +397,7 @@ fn keys(asked: &Asked, plan: &Plan, pieces: &[Piece]) -> Result<Vec<String>> {
     // The timings that are drawn, not the files: those may be changed while the songs are heard.
     let timings = plan.timings.iter().map(parts::key).collect::<Result<Vec<_>>>()?;
     let Size { width, height, fps } = asked.size;
-    let scene = asked.songs[0].place.map(|place| place.name());
+    let black = asked.songs[0].place.is_none();
     let frames = plan.timeline.frames();
     let key = |piece: &Piece| {
         let song = |&i: &usize| {
@@ -410,6 +411,7 @@ fn keys(asked: &Asked, plan: &Plan, pieces: &[Piece]) -> Result<Vec<String>> {
                 strums: timing.strums_from.as_ref().map(|track| track.print.as_str()),
                 from: wish.part.from,
                 to: wish.part.to,
+                scene: wish.place.map(Place::name),
                 visual: &plan.visuals[i],
                 colour: &plan.colours[i],
                 size: wish.spot.size,
@@ -427,11 +429,10 @@ fn keys(asked: &Asked, plan: &Plan, pieces: &[Piece]) -> Result<Vec<String>> {
             program: &program,
             size: [width, height, fps as i32],
             frames: piece.frames,
-            scene,
             songs: piece.songs.iter().map(song).collect(),
-            at: scene.map(|_| piece.first),
+            at: (!black).then_some(piece.first),
             // Up to 20 s, see `Stage::push`.
-            whole: scene.filter(|_| frames <= 20 * fps as usize).map(|_| frames),
+            whole: (!black && frames <= 20 * fps as usize).then_some(frames),
         })
     };
     pieces.iter().map(key).collect()
@@ -563,14 +564,13 @@ fn draw_missing(asked: &Asked, plan: &Plan, parts: &Parts, missing: &[(&Piece, &
         println!("Nothing new to draw");
         return Ok(());
     }
-    let stage = match asked.songs[0].place {
-        Some(place) => {
-            println!("Preparing the scene");
-            Some(Stage::empty(place, plan.timeline.frames() as f64 / size.fps as f64, size)?)
-        }
-        None => None,
-    };
-    // Only the songs of the piece being drawn: figures on black, or actors in the scene.
+    let place = |song: &usize| asked.songs[*song].place;
+    let black = place(&0).is_none();
+    if !black {
+        println!("Preparing the scene");
+    }
+    // Only what the piece being drawn needs: scenes take a lot of memory. The songs are figures on black, or actors in their scenes.
+    let mut stages = Vec::<(Place, Stage)>::new();
     let mut figures = BTreeMap::<usize, Box<dyn Scene>>::new();
     let mut actors = BTreeMap::<usize, Actor>::new();
     let mut before = 0;
@@ -578,22 +578,31 @@ fn draw_missing(asked: &Asked, plan: &Plan, parts: &Parts, missing: &[(&Piece, &
         ensure!(!stopped(), "stopped");
         figures.retain(|song, _| piece.songs.contains(song));
         actors.retain(|song, _| piece.songs.contains(song));
+        stages.retain(|(there, _)| piece.songs.iter().any(|song| place(song) == Some(*there)));
         for &i in &piece.songs {
-            match &stage {
-                Some(stage) if !actors.contains_key(&i) => {
-                    let actor = stage.actor(figure(asked, plan, i)?, plan.timings[i].end, MARGIN, &asked.songs[i].spot);
-                    actors.insert(i, actor);
+            let Some(place) = place(&i) else {
+                if let Entry::Vacant(free) = figures.entry(i) {
+                    free.insert(figure(asked, plan, i)?);
                 }
-                None if !figures.contains_key(&i) => {
-                    figures.insert(i, figure(asked, plan, i)?);
+                continue;
+            };
+            let at = match stages.iter().position(|(there, _)| *there == place) {
+                Some(at) => at,
+                None => {
+                    stages.push((place, Stage::empty(place, plan.timeline.frames() as f64 / size.fps as f64, size)?));
+                    stages.len() - 1
                 }
-                _ => {}
+            };
+            if let Entry::Vacant(free) = actors.entry(i) {
+                free.insert(stages[at].1.actor(figure(asked, plan, i)?, plan.timings[i].end, MARGIN, &asked.songs[i].spot));
             }
         }
         let timeline = &plan.timeline;
-        let film: Box<dyn Film + '_> = match &stage {
-            Some(stage) => Box::new(InScene { timeline, stage, actors: actors.iter().map(|(&i, actor)| (i, actor)).collect() }),
-            None => Box::new(OnBlack { timeline, figures: figures.iter().map(|(&i, figure)| (i, &**figure)).collect() }),
+        let film: Box<dyn Film + '_> = if black {
+            Box::new(OnBlack { timeline, figures: figures.iter().map(|(&i, figure)| (i, &**figure)).collect() })
+        } else {
+            let of = |there: Place| actors.iter().filter(|(i, _)| place(i) == Some(there)).map(|(&i, actor)| (i, actor)).collect();
+            Box::new(InScenes { timeline, scenes: stages.iter().map(|(there, stage)| (stage, of(*there))).collect() })
         };
         let film = if asked.hdr { Box::new(Bright(film)) } else { film };
         parts.make(key, |out| {

@@ -5,13 +5,14 @@ use std::process::Command;
 use strumline::draw::Scene;
 use strumline::fern::Fern;
 use strumline::film::Film;
+use strumline::parts::Parts;
 use strumline::ring::Ring;
-use strumline::show::{InScene, OnBlack};
+use strumline::show::{InScenes, OnBlack};
 use strumline::stage::layout::{Page, Wish};
 use strumline::stage::survey::Survey;
-use strumline::stage::{Actor, Place, Stage};
+use strumline::stage::{Actor, Place, Role, Stage};
 use strumline::timeline::{Song, Timeline};
-use strumline::video::{SOUND_RATE, Size, catch_stop, draw_pictures, save, stopped};
+use strumline::video::{SOUND_RATE, Size, Undrawn, catch_stop, draw_pictures, save, stopped};
 
 const SMALL: Size = Size { width: 640, height: 360, fps: 30 };
 const TALL: Size = Size { width: 270, height: 480, fps: 30 };
@@ -31,7 +32,7 @@ fn one_figure_on_black_is_passed_on_unchanged() {
     let timeline = songs(1);
     let film = OnBlack { timeline: &timeline, figures: vec![(0, &figure)] };
     for t in [0.0, 0.7, 2.01, 3.9] {
-        assert!(film.picture(t, TALL) == figure.picture(t, TALL), "at {t} s");
+        assert!(film.picture(t, TALL).unwrap() == figure.picture(t, TALL).unwrap(), "at {t} s");
     }
     assert!(!film.has_grain());
 }
@@ -44,7 +45,7 @@ fn a_join_on_black_adds_light() {
     let both = Block::new(0.0, 0.0, 540.0, 960.0);
     let timeline = songs(2);
     let film = OnBlack { timeline: &timeline, figures: vec![(0, &left), (1, &right)] };
-    let at = |film: &OnBlack, t: f64, x: usize| film.picture(t, TALL)[(240 * 270 + x) * 4];
+    let at = |film: &OnBlack, t: f64, x: usize| film.picture(t, TALL).unwrap()[(240 * 270 + x) * 4];
     // Half of the light is 186 of 255 on the screen.
     assert_eq!((at(&film, MIDDLE, 60), at(&film, MIDDLE, 200)), (186, 186));
     assert_eq!((at(&film, MIDDLE - 0.5, 60), at(&film, MIDDLE - 0.5, 200)), (236, 0));
@@ -63,8 +64,8 @@ fn stage_and_actors(figures: Vec<(Box<dyn Scene>, Wish)>, place: Place, end: f64
     (stage, actors)
 }
 
-fn film<'a>(timeline: &'a Timeline, stage: &'a Stage, actors: &'a [Actor]) -> InScene<'a> {
-    InScene { timeline, stage, actors: actors.iter().enumerate().collect() }
+fn film<'a>(timeline: &'a Timeline, stage: &'a Stage, actors: &'a [Actor]) -> InScenes<'a> {
+    InScenes { timeline, scenes: vec![(stage, actors.iter().enumerate().collect())] }
 }
 
 #[test]
@@ -81,7 +82,7 @@ fn one_song_in_a_scene_is_unchanged() {
         let timeline = songs(1);
         let film = film(&timeline, &stage, &actor);
         for t in [0.0, 0.1, 1.05, 2.5, 3.9] {
-            assert!(film.picture(t, SMALL) == alone.picture(t, SMALL), "at {t} s with a margin of {margin}");
+            assert!(film.picture(t, SMALL).unwrap() == alone.picture(t, SMALL).unwrap(), "at {t} s with a margin of {margin}");
         }
         assert!(film.has_grain());
     }
@@ -115,7 +116,7 @@ fn both_figures_are_seen_in_the_middle_of_a_join() {
     let (stage, actors) = stage_and_actors(vec![(left, Wish::default()), (right, Wish::default())], Place::Hall, 8.0);
     let timeline = songs(2);
     let film = film(&timeline, &stage, &actors);
-    let [before, middle, after] = [1.0, MIDDLE, 6.0].map(|t| film.picture(t, SMALL));
+    let [before, middle, after] = [1.0, MIDDLE, 6.0].map(|t| film.picture(t, SMALL).unwrap());
     // The page is 416 units wide from 752, and 3 units make a pixel.
     let at = |picture: &[u8], units: usize| picture[(130 * 640 + (752 + units * 416 / 540) / 3) * 4] as i32;
     let [left, right] = [130, 410].map(|x| [&before, &middle, &after].map(|p| at(p, x)));
@@ -137,8 +138,8 @@ fn a_join_of_resting_figures_is_calm() {
     let (stage, actors) = stage_and_actors(figures, Place::Lake, 8.0);
     let timeline = songs(2);
     let film = film(&timeline, &stage, &actors[..2]);
-    let dim = average(&stage.with(&[strumline::stage::Role { actor: &actors[2], inside: 1.0, strength: 1.0 }], MIDDLE, SMALL));
-    let pictures: Vec<Vec<u8>> = (87..=153).map(|i| film.picture(i as f64 / 30.0, SMALL)).collect();
+    let dim = average(&stage.with(&[Role { actor: &actors[2], inside: 1.0, strength: 1.0 }], MIDDLE, SMALL).unwrap());
+    let pictures: Vec<Vec<u8>> = (87..=153).map(|i| film.picture(i as f64 / 30.0, SMALL).unwrap()).collect();
     let changes: Vec<f64> = pictures.windows(2).map(|p| difference(&p[0], &p[1])).collect();
     let most = changes.iter().copied().fold(0.0, f64::max);
     let least = pictures.iter().map(|p| average(p)).fold(255.0, f64::min);
@@ -159,7 +160,7 @@ fn size_moves_the_page_without_a_jump() {
     let film = film(&timeline, &stage, &actors);
     // How many pixels of one row are as white as the figures together.
     let wide: Vec<usize> = (90..=150)
-        .map(|i| film.picture(i as f64 / 30.0, SMALL)[145 * 640 * 4..][..640 * 4].chunks_exact(4).filter(|p| p[1] >= 250).count())
+        .map(|i| film.picture(i as f64 / 30.0, SMALL).unwrap()[145 * 640 * 4..][..640 * 4].chunks_exact(4).filter(|p| p[1] >= 250).count())
         .collect();
     println!("{wide:?}");
     let (first, last) = (wide[0] as f64, wide[60] as f64);
@@ -181,7 +182,7 @@ fn light_and_haze_change_smoothly_in_a_join() {
     let steps = |wishes: [Wish; 2]| {
         let actors = wishes.map(|wish| stage.actor(block(), 4.0, 1.0, &wish));
         let film = film(&timeline, &stage, &actors);
-        let pictures: Vec<_> = (89..=151).map(|i| film.picture(i as f64 / 30.0, SMALL)).collect();
+        let pictures: Vec<_> = (89..=151).map(|i| film.picture(i as f64 / 30.0, SMALL).unwrap()).collect();
         let steps: Vec<f64> = pictures.windows(2).map(|p| difference(&p[0], &p[1])).collect();
         (steps.into_iter().fold(0.0, f64::max), difference(&pictures[0], pictures.last().unwrap()))
     };
@@ -204,10 +205,170 @@ fn other_songs_in_the_list_change_nothing() {
     let (stage, actors) = stage_and_actors(figures.into(), Place::Hall, 12.0);
     let timeline = songs(3);
     let all = film(&timeline, &stage, &actors);
-    let two = InScene { timeline: &timeline, stage: &stage, actors: vec![(0, &actors[0]), (1, &actors[1])] };
+    let two = InScenes { timeline: &timeline, scenes: vec![(&stage, vec![(0, &actors[0]), (1, &actors[1])])] };
     for t in [0.5, 3.5, MIDDLE] {
-        assert!(all.picture(t, SMALL) == two.picture(t, SMALL), "at {t} s");
+        assert!(all.picture(t, SMALL).unwrap() == two.picture(t, SMALL).unwrap(), "at {t} s");
     }
+}
+
+#[test]
+fn a_join_in_one_scene_is_drawn_as_one_world() {
+    if gpu().is_none() {
+        return;
+    }
+    let block = |left: f32| Box::new(Block::new(left, 200.0, left + 100.0, 700.0)) as Box<dyn Scene>;
+    let figures = vec![(block(60.0), Wish::default()), (block(340.0), Wish { light: 0.5, ..Wish::default() })];
+    let (stage, actors) = stage_and_actors(figures, Place::Hall, 8.0);
+    let timeline = songs(2);
+    let film = film(&timeline, &stage, &actors);
+    for t in [3.2, MIDDLE, 4.9] {
+        let role = |song: usize| Role { actor: &actors[song], inside: timeline.inside(song, t), strength: timeline.strength(song, t) };
+        assert!(film.picture(t, SMALL).unwrap() == stage.with(&[role(0), role(1)], t, SMALL).unwrap(), "at {t} s");
+        assert!(film.light(t, SMALL).unwrap() == stage.light_with(&[role(0), role(1)], t, SMALL).unwrap(), "at {t} s in HDR");
+    }
+}
+
+/// The most that any colour of any pixel differs.
+fn furthest(a: &[u8], b: &[u8]) -> u8 {
+    a.chunks_exact(4).zip(b.chunks_exact(4)).flat_map(|(a, b)| (0..3).map(move |c| a[c].abs_diff(b[c]))).max().unwrap()
+}
+
+/// How bright each colour of each pixel is, where 1 is white, for a value on the screen.
+fn linear(values: impl Iterator<Item = f32>) -> Vec<f32> {
+    values.enumerate().filter(|(i, _)| i % 4 < 3).map(|(_, v)| v.max(0.0).powf(2.2)).collect()
+}
+
+#[test]
+fn a_change_of_scene_fades_from_one_place_to_the_other() {
+    if gpu().is_none() {
+        return;
+    }
+    // Real figures: in HDR a plain block would be far brighter than any of them.
+    let song = timing(strums([0.3, 1.0, 1.7, 2.4]), 4.0);
+    let place = |place, figure: Box<dyn Scene>| stage_and_actors(vec![(figure, Wish::default())], place, 8.0);
+    // A dark scene from Blender, and a light one that is drawn.
+    let (hall, first) = place(Place::Hall, Box::new(Ring::from_timing(&song, 200.0)));
+    let (chart, second) = place(Place::StarChart, Box::new(Fern::new(&song.strums, 4.0, 0.0)));
+    let timeline = songs(2);
+    let both = InScenes { timeline: &timeline, scenes: vec![(&hall, vec![(0, &first[0])]), (&chart, vec![(1, &second[0])])] };
+    assert!(both.has_grain());
+    let alone = |song: usize, t: f64| {
+        let (stage, actor) = if song == 0 { (&hall, &first[0]) } else { (&chart, &second[0]) };
+        (stage, [Role { actor, inside: timeline.inside(song, t), strength: 1.0 }])
+    };
+    let picture = |song: usize, t: f64| {
+        let (stage, role) = alone(song, t);
+        stage.with(&role, t, SMALL).unwrap()
+    };
+    let light = |song: usize, t: f64| {
+        let (stage, role) = alone(song, t);
+        stage.light_with(&role, t, SMALL).unwrap()
+    };
+
+    // Before, at the first picture, and after: one scene alone, with its figure at full strength.
+    for (song, number) in [(0, 60), (0, 90), (1, 150), (1, 200)] {
+        let t = number as f64 / 30.0;
+        assert!(both.picture(t, SMALL).unwrap() == picture(song, t), "picture {number}");
+        assert!(both.light(t, SMALL).unwrap() == light(song, t), "picture {number} in HDR");
+    }
+    // At the last picture less than a thousandth of the light before is left. In HDR that can be seen beside the brightest lines.
+    let last = 149.0 / 30.0;
+    assert!(furthest(&both.picture(last, SMALL).unwrap(), &picture(1, last)) <= 1);
+    let [ours, new, old] = [both.light(last, SMALL).unwrap(), light(1, last), light(0, last)].map(|picture| bright(&picture));
+    assert!(ours.iter().zip(&new).zip(&old).all(|((ours, new), old)| (ours - new).abs() <= (old + new) / 1000.0 + 0.002 * new + 1e-5));
+
+    // In the middle, the mean of the light of both.
+    let bytes = |picture: &[u8]| linear(picture.iter().map(|v| *v as f32 / 255.0));
+    let mean = |a: Vec<f32>, b: Vec<f32>| -> Vec<f32> { a.iter().zip(&b).map(|(a, b)| (a + b) / 2.0).collect() };
+    let near = |ours: Vec<f32>, wanted: Vec<f32>| {
+        ours.iter().zip(&wanted).all(|(a, b)| (a.powf(1.0 / 2.2) - b.powf(1.0 / 2.2)).abs() <= 1.01 / 255.0)
+    };
+    let wanted = mean(bytes(&picture(0, MIDDLE)), bytes(&picture(1, MIDDLE)));
+    assert!(near(bytes(&both.picture(MIDDLE, SMALL).unwrap()), wanted));
+    let wanted = mean(bright(&light(0, MIDDLE)), bright(&light(1, MIDDLE)));
+    assert!(near(bright(&both.light(MIDDLE, SMALL).unwrap()), wanted));
+}
+
+fn bright(light: &[u16]) -> Vec<f32> {
+    linear(light.iter().map(|v| strumline::bright::VALUES[*v as usize]))
+}
+
+#[test]
+fn a_change_of_scene_has_no_jump() {
+    if gpu().is_none() {
+        return;
+    }
+    // Still figures, so that only the fade and the scenes themselves move.
+    let block = || vec![(Box::new(Block::new(100.0, 200.0, 440.0, 700.0)) as Box<dyn Scene>, Wish::default())];
+    let (dark, first) = stage_and_actors(block(), Place::Forest, 8.0);
+    let (chart, second) = stage_and_actors(block(), Place::StarChart, 8.0);
+    let timeline = songs(2);
+    let film = InScenes { timeline: &timeline, scenes: vec![(&dark, vec![(0, &first[0])]), (&chart, vec![(1, &second[0])])] };
+    // The mean step in light from each picture to the next, over the change and a few pictures around it.
+    let steps = |pictures: Vec<Vec<f32>>| -> (Vec<f64>, f64) {
+        let step = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| (a - b).abs() as f64).sum::<f64>() / a.len() as f64;
+        (pictures.windows(2).map(|p| step(&p[0], &p[1])).collect(), step(&pictures[0], pictures.last().unwrap()))
+    };
+    let moments = || (84..=156).map(|i| i as f64 / 30.0);
+    let ordinary = moments().map(|t| linear(film.picture(t, SMALL).unwrap().iter().map(|v| *v as f32 / 255.0))).collect();
+    let hdr = moments().map(|t| bright(&film.light(t, SMALL).unwrap())).collect();
+    for (name, pictures) in [("ordinary", ordinary), ("HDR", hdr)] {
+        let (steps, all) = steps(pictures);
+        // What the scenes move by themselves, before and after.
+        let usual = steps[..5].iter().chain(&steps[67..]).copied().fold(0.0, f64::max);
+        let most = steps.iter().copied().fold(0.0, f64::max);
+        println!("{name}: at most {most:.5} from one picture to the next, usually {usual:.5}, and {all:.4} in all");
+        assert!(all > 0.01, "{name}: {all}");
+        // The fastest the change goes is 1.5 sixtieths a picture.
+        assert!(most <= usual + all * 1.5 / 60.0 * 1.1, "{name}: {most}");
+    }
+}
+
+#[test]
+fn a_change_of_scene_in_two_halves_is_the_same() {
+    if gpu().is_none() {
+        return;
+    }
+    let figure = || vec![(Box::new(Fern::new(&strums([0.1, 1.0, 2.0, 3.0]), 4.0, 0.0)) as Box<dyn Scene>, Wish::default())];
+    let timeline = songs(2);
+    // Each time with everything made afresh, as by a run that continues.
+    let some = |numbers: std::ops::Range<usize>| -> Vec<Vec<u8>> {
+        let [(lake, first), (rain, second)] = [Place::Lake, Place::RainWindow].map(|place| stage_and_actors(figure(), place, 8.0));
+        let film = InScenes { timeline: &timeline, scenes: vec![(&lake, vec![(0, &first[0])]), (&rain, vec![(1, &second[0])])] };
+        numbers.step_by(5).map(|i| film.picture(i as f64 / 30.0, SMALL).unwrap()).collect()
+    };
+    assert!(some(90..150) == [some(90..120), some(120..150)].concat());
+}
+
+/// A film that the graphics chip gives up on after a while.
+struct Failing {
+    after: f64,
+}
+
+impl Film for Failing {
+    fn picture(&self, t: f64, size: Size) -> anyhow::Result<Vec<u8>> {
+        anyhow::ensure!(t < self.after, anyhow::anyhow!("Out of memory").context(Undrawn));
+        Ok(vec![0; (size.width * size.height * 4) as usize])
+    }
+
+    fn light(&self, _: f64, _: Size) -> anyhow::Result<Vec<u16>> {
+        unreachable!("it is not HDR")
+    }
+}
+
+#[test]
+fn a_lack_of_memory_while_drawing_is_explained_and_keeps_the_finished_pieces() {
+    let dir = folder("show-memory");
+    let parts = Parts::open(&dir).unwrap();
+    let [done, failed] = ["0123456789abcdef", "fedcba9876543210"];
+    let film = Failing { after: 1.5 };
+    let draw = |key: &str, frames| parts.make(key, |out| draw_pictures(&film, frames, TALL, out, |_, _| {}).map(drop));
+    draw(done, 0..30).unwrap();
+    let error = draw(failed, 30..90).unwrap_err();
+    // The first thing said is what happened and what to do, not which piece it was.
+    assert!(error.to_string().starts_with("The graphics chip could not draw a picture"), "{error}");
+    assert!(format!("{error:#}").ends_with("Out of memory"), "{error:#}");
+    assert_eq!(common::names(&dir), [&format!("{done}.mp4"), "lock"]);
 }
 
 /// Every picture of a video, as bytes of red, green and blue.

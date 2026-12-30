@@ -143,7 +143,7 @@ impl Painter {
             drop(work);
 
             let start = Instant::now();
-            let pixels = film.picture(number as f64 / RATE, size);
+            let pixels = film.picture(number as f64 / RATE, size).unwrap_or_else(|why| panic!("{why:#}"));
             let took = start.elapsed().as_secs_f64();
 
             work = self.lock();

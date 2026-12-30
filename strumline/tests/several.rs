@@ -397,6 +397,42 @@ fn a_playlist_in_a_scene() {
 }
 
 #[test]
+fn each_song_can_have_its_own_scene() {
+    let dir = folder("several-places");
+    for (kind, name) in ["a.wav", "b.wav", "c.wav", "d.wav"].iter().enumerate() {
+        song(&dir, name, 2.0, kind);
+    }
+    let said = good(&dir, &["scene=hall", "a.wav", "b.wav", "scene=star-chart", "join=1", "--check"]);
+    assert!(said.contains("scene=hall\n") && said.contains("scene=star-chart join=1\n"), "{said}");
+
+    // A command that gives a song another scene than the playlist file does.
+    let list = dir.join("several-places.playlist");
+    std::fs::write(&list, "scene=hall  join=1\n\na.wav\nb.wav  scene=star-chart\n").unwrap();
+    good(&dir, &["a.wav", "scene=hall", "b.wav", "scene=star-chart", "--check"]);
+    let why = refused(&dir, &["scene=hall", "a.wav", "b.wav", "scene=lake", "--check"]);
+    assert!(why.contains("the command says scene=lake, and the playlist file says scene=star-chart."), "{why}");
+    if gpu().is_none() {
+        return;
+    }
+
+    let small = |label: &str| format!("several-places-{label}-240x240-30fps");
+    let command = |scenes: [&'static str; 4]| {
+        let [a, b, c, d] = scenes;
+        let all = ["width=240", "height=240", "fps=30", "join=1", "--force"];
+        [&all[..4], &["a.wav", a, "b.wav", b, "c.wav", c, "d.wav", d], &all[4..]].concat()
+    };
+    let parts = small("mix") + ".parts";
+    // Four songs and three changes, one of them within a scene.
+    assert_eq!(drawn(&dir, &parts, &command(["scene=hall", "scene=hall", "scene=star-chart", "scene=hall"])), (7, 7));
+    assert_eq!(probe(&dir.join(small("mix") + ".mp4"), "packet=pts").lines().count(), 240);
+    // Another scene for one song: that song and its two changes.
+    assert_eq!(drawn(&dir, &parts, &command(["scene=hall", "scene=star-chart", "scene=star-chart", "scene=hall"])), (3, 7));
+    // When all songs say the same scene, the video is called after it.
+    good(&dir, &command(["scene=star-chart"; 4]));
+    assert!(dir.join(small("star-chart") + ".mp4").is_file(), "{:?}", names(&dir));
+}
+
+#[test]
 fn edits_and_notes_are_never_lost() {
     let dir = folder("several-edits");
     for (kind, name) in ["a.wav", "b.wav", "c.wav"].iter().enumerate() {

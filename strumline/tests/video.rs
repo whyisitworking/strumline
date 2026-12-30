@@ -247,14 +247,14 @@ fn a_stopped_scene_leaves_nothing() {
     /// Does something unexpected one second in.
     struct Trouble<F: Fn() + Sync>(Stage, F);
     impl<F: Fn() + Sync> Film for Trouble<F> {
-        fn picture(&self, t: f64, size: Size) -> Vec<u8> {
+        fn picture(&self, t: f64, size: Size) -> anyhow::Result<Vec<u8>> {
             if t == 1.0 {
                 (self.1)();
             }
             self.0.picture(t, size)
         }
 
-        fn light(&self, t: f64, size: Size) -> Vec<u16> {
+        fn light(&self, t: f64, size: Size) -> anyhow::Result<Vec<u16>> {
             self.0.light(t, size)
         }
     }

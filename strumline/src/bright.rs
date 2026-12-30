@@ -3,6 +3,7 @@
 use crate::draw::{SHORT, Scene, faintly};
 use crate::film::Film;
 use crate::video::Size;
+use anyhow::Result;
 use skia_safe::{AlphaType, ColorType, ImageInfo, surfaces};
 use std::sync::LazyLock;
 
@@ -19,16 +20,16 @@ const LIFT: f32 = 3.0;
 pub struct Bright<'a>(pub Box<dyn Film + 'a>);
 
 impl Film for Bright<'_> {
-    fn picture(&self, t: f64, size: Size) -> Vec<u8> {
-        let mut light = self.0.light(t, size);
+    fn picture(&self, t: f64, size: Size) -> Result<Vec<u8>> {
+        let mut light = self.0.light(t, size)?;
         for p in light.chunks_exact_mut(4) {
             let colours = lifted([p[0], p[1], p[2]].map(|v| LIGHT[v as usize])).map(half);
             p[..3].copy_from_slice(&colours);
         }
-        bytemuck::cast_slice(&light).to_vec()
+        Ok(bytemuck::cast_slice(&light).to_vec())
     }
 
-    fn light(&self, t: f64, size: Size) -> Vec<u16> {
+    fn light(&self, t: f64, size: Size) -> Result<Vec<u16>> {
         self.0.light(t, size)
     }
 

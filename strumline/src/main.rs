@@ -246,15 +246,16 @@ fn ask(mut all: Group, mut songs: Vec<(PathBuf, Group)>, cli: &Cli) -> Result<As
     }
 
     one_way(&all, &songs, cli)?;
+    let place = |own: &Group| anyhow::Ok(own.get("scene").or(all.get("scene")).map(|value| scene(value)).transpose()?.flatten());
+    let places = songs.iter().map(|(_, own)| place(own)).collect::<Result<Vec<_>>>()?;
+    ensure!(
+        places.iter().all(|place| place.is_some() == places[0].is_some()),
+        "Some songs have a scene and others have none. Give every song a scene, or put scene= before the first song."
+    );
     let mut wishes: Vec<Wish> = Vec::new();
-    for (song, own) in &songs {
+    for ((song, own), place) in songs.iter().zip(places) {
         let mut settings = all.clone();
         settings.extend(own.clone());
-        let place = settings.get("scene").map(|value| scene(value)).transpose()?.flatten();
-        ensure!(
-            wishes.first().is_none_or(|first| first.place == place),
-            "A scene for each song is not ready yet. Put scene= before the first song."
-        );
         wishes.push(wish(song, &settings, place, several, cli)?);
     }
 
@@ -414,9 +415,11 @@ fn label(wish: &Wish, visual: Visual, shape: &str) -> String {
     label + shape
 }
 
-/// The end of a playlist video's name: the scene, and the size if it is not the normal one.
+/// The end of a playlist video's name: the scene, or `mix` for several, and the size if it is not the normal one.
 fn label_of_video(asked: &Asked) -> String {
-    let place = asked.songs[0].place.map_or(String::new(), |place| format!("-{}", place.name()));
+    let first = asked.songs[0].place;
+    let same = asked.songs.iter().all(|wish| wish.place == first);
+    let place = first.map_or(String::new(), |place| format!("-{}", if same { place.name() } else { "mix" }));
     place + &asked.shape
 }
 
@@ -570,7 +573,7 @@ fn main() -> Result<()> {
     if !moments.is_empty() {
         for (t, moment) in moments {
             let out = name(&format!("-{moment}.png"));
-            save_still(&film.picture(t, size), size, &out)?;
+            save_still(&film.picture(t, size)?, size, &out)?;
             println!("Picture: {}", out.display());
         }
         return Ok(());

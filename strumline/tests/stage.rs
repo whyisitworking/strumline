@@ -67,6 +67,26 @@ fn many_threads_get_their_own_pictures() {
     });
 }
 
+#[test]
+fn what_the_graphics_chip_refuses_is_an_error_and_not_the_end() {
+    let Some(gpu) = gpu() else { return };
+    let fill = gpu.shader("fill", FILL);
+    let size = size(640, 360);
+    let draw = |wide: u32| {
+        gpu.frame(size, false, |frame| {
+            let _ = frame.texture(wide, 360);
+            let all = frame.texture(640, 360);
+            frame.run(&fill, &[1.0f32; 4], &[], &all);
+            frame.show(&all);
+        })
+    };
+    let good = draw(640).unwrap();
+    // Asked for in the middle of drawing, on a thread of its own as in a video.
+    let error = std::thread::scope(|scope| scope.spawn(|| draw(1_000_000)).join().expect("no panic")).unwrap_err();
+    assert!(error.to_string().contains("1000000"), "{error}");
+    assert!(draw(640).unwrap() == good);
+}
+
 const HALL: [f64; 4] = [752.0, 39.775, 416.0, 739.556];
 
 fn survey(figure: &dyn Scene, end: f64) -> Survey {
@@ -147,11 +167,11 @@ impl Lit<'_> {
 }
 
 impl Film for Lit<'_> {
-    fn picture(&self, t: f64, size: Size) -> Vec<u8> {
+    fn picture(&self, t: f64, size: Size) -> anyhow::Result<Vec<u8>> {
         self.stage.with(&self.role(t), t, size)
     }
 
-    fn light(&self, t: f64, size: Size) -> Vec<u16> {
+    fn light(&self, t: f64, size: Size) -> anyhow::Result<Vec<u16>> {
         self.stage.light_with(&self.role(t), t, size)
     }
 }
@@ -196,7 +216,7 @@ fn like_reference(place: Place, figure: &str, name: &str, most: f64) {
     let lit = Lit::new(stage, approved(figure), END);
     let mut worst = (0.0f64, 0.0f64);
     for t in [45, 110] {
-        let ours = half(&lit.picture(t as f64, APPROVED));
+        let ours = half(&lit.picture(t as f64, APPROVED).unwrap());
         let theirs = read_png(&format!("{}/tests/scenes/{name}-{t}.png", env!("CARGO_MANIFEST_DIR")));
         let differences: Vec<f64> = ours.iter().zip(&theirs).map(|(a, b)| (a - b).abs()).collect();
         let average = differences.iter().sum::<f64>() / differences.len() as f64;
@@ -260,7 +280,7 @@ fn light_and_haze_change_the_scene() {
         let picture = |right: f32, light: f64, haze: f64| {
             let block = Box::new(Block::new(100.0, 200.0, right, 700.0));
             let actor = stage.actor(block, 1.0, 0.0, &Wish { light, haze, ..Wish::default() });
-            stage.with(&[Role { actor: &actor, inside: 0.5, strength: 1.0 }], 0.5, small)
+            stage.with(&[Role { actor: &actor, inside: 0.5, strength: 1.0 }], 0.5, small).unwrap()
         };
         let of = |light, haze| picture(440.0, light, haze);
         // The figure is white in all of them, so what differs is the scene.
@@ -291,7 +311,7 @@ fn tall_drawn_scenes_have_no_gaps() {
     let tall = size(1080, 1920);
     for (place, width) in [(Place::StarChart, 802.55), (Place::RainWindow, 860.0)] {
         let figure = Box::new(Block::new(100.0, 200.0, 440.0, 700.0));
-        let picture = Stage::new(place, figure, 30.0, tall, Wish::default()).unwrap().without_grain().picture(1.0, tall);
+        let picture = Stage::new(place, figure, 30.0, tall, Wish::default()).unwrap().without_grain().picture(1.0, tall).unwrap();
         // The approved picture was 1080 units high, and 1080 pixels are now as wide as the page.
         let above = ((1920.0 - 1080.0 * 1080.0 / width) / 2.0) as usize;
         let mut squares = 0;
@@ -315,7 +335,7 @@ fn the_water_moves_smoothly() {
     let lit = Lit::new(*THE_LAKE, Box::new(Block::new(100.0, 200.0, 440.0, 700.0)), 30.0);
     // Three hours is where numbers of 32 bits become too coarse for time.
     let changes = [1.0, 100.0, 3.0 * 3600.0].map(|t| {
-        let [before, after] = [t, t + 1.0 / 60.0].map(|t| lit.picture(t, APPROVED));
+        let [before, after] = [t, t + 1.0 / 60.0].map(|t| lit.picture(t, APPROVED).unwrap());
         let lower = before.len() / 2..;
         let sum: f64 = before[lower.clone()].iter().zip(&after[lower]).map(|(a, b)| a.abs_diff(*b) as f64).sum();
         sum / (before.len() / 2) as f64
@@ -332,7 +352,7 @@ fn order_does_not_matter() {
     }
     let end = 4.0;
     let new = || Stage::new(Place::Hall, approved("ring"), end, APPROVED, Wish::default()).unwrap();
-    let draw = |stage: &Stage, i: usize| stage.picture(i as f64 / 60.0, APPROVED);
+    let draw = |stage: &Stage, i: usize| stage.picture(i as f64 / 60.0, APPROVED).unwrap();
     let stage = new();
     let forwards: Vec<_> = (100..110).map(|i| draw(&stage, i)).collect();
     assert!(forwards[0] != forwards[9], "nothing moves");
@@ -350,7 +370,7 @@ fn a_dark_figure_leaves_faint_light() {
         return;
     }
     let dark = Box::new(Block::new(0.0, 0.0, 0.0, 0.0));
-    let picture = Lit::new(*THE_HALL, dark, 2.0).picture(1.0, APPROVED);
+    let picture = Lit::new(*THE_HALL, dark, 2.0).picture(1.0, APPROVED).unwrap();
     let brightest = picture.chunks_exact(4).flat_map(|p| &p[..3]).max().unwrap();
     println!("brightest {brightest}");
     assert!((1..=80).contains(brightest), "{brightest}");
@@ -366,7 +386,7 @@ fn after_a_dark_part(rest: f32) -> f64 {
             canvas.draw_rect(Rect::from_ltrb(100.0, 200.0, 440.0, 700.0), &Paint::new(Color4f::new(light, light, light, 1.0), None));
         }
     }
-    let picture = Lit::new(*THE_HALL, Box::new(Early(rest)), 10.0).picture(1.0, APPROVED);
+    let picture = Lit::new(*THE_HALL, Box::new(Early(rest)), 10.0).picture(1.0, APPROVED).unwrap();
     half(&picture).iter().sum::<f64>() / (960.0 * 540.0 * 3.0)
 }
 
@@ -392,7 +412,7 @@ fn a_size_that_is_too_large_is_explained() {
     // A figure much larger than the frame is not drawn larger than anyone can see.
     let square = size(3840, 3840);
     let stage = Stage::new(Place::Hall, figure(), 1.0, square, Wish { size: 4.0, ..Wish::default() }).unwrap();
-    assert_eq!(stage.picture(0.5, square).len(), 3840 * 3840 * 4);
+    assert_eq!(stage.picture(0.5, square).unwrap().len(), 3840 * 3840 * 4);
 }
 
 #[test]
@@ -414,7 +434,7 @@ fn a_scene_fits_every_window() {
         // The smallest windows can get the same picture, and the smallest pictures take the longest.
         sizes.dedup();
         for small in sizes {
-            let picture = film.picture(0.5, small);
+            let picture = film.picture(0.5, small).unwrap();
             assert_eq!(picture.len(), (small.width * small.height * 4) as usize, "{} at {small:?}", place.name());
         }
     }
@@ -438,7 +458,7 @@ fn a_scene_can_be_left_at_any_moment() {
         };
         assert_eq!((picture.number, picture.size), ((t * 60.0) as usize, size));
         // Drawn between others, at another size, it is still the picture of its moment.
-        let alone = lit.picture(t, size);
+        let alone = lit.picture(t, size).unwrap();
         assert!(picture.pixels == alone, "{t} s");
     };
     let small = fitting((300, 200), APPROVED);
@@ -472,7 +492,7 @@ fn every_scene_can_have_any_size() {
         }
         for size in sizes {
             let figure = Box::new(Block::new(100.0, 200.0, 440.0, 700.0));
-            let picture = Stage::new(place, figure, 1.0, size, Wish::default()).unwrap().without_grain().picture(0.5, size);
+            let picture = Stage::new(place, figure, 1.0, size, Wish::default()).unwrap().without_grain().picture(0.5, size).unwrap();
             let (w, h) = (size.width as usize, size.height as usize);
             let name = format!("{} at {w} x {h}", place.name());
             assert_eq!(picture.len(), w * h * 4, "{name}");

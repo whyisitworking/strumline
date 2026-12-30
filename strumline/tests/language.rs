@@ -450,7 +450,7 @@ fn new_settings_are_checked_before_anything_is_drawn() {
     let with = |line: &str| format!("{not_both} With settings: strumline {line}");
     let first = "join is the change into a song, and nothing comes before the first one. Put it after a later song, or before all songs.";
     let alone = "join is the change into a song, and one song has nothing to join. Leave out join=4";
-    let each = "A scene for each song is not ready yet. Put scene= before the first song.";
+    let some = "Some songs have a scene and others have none. Give every song a scene, or put scene= before the first song.";
     let there = |name: &str| format!("{name} is already there. Add --force to replace it, or choose another name.");
     let is_song =
         |name: &str| format!("out={name} cannot be used, because it is one of the songs. Choose another name, such as out=video.mp4");
@@ -496,9 +496,11 @@ fn new_settings_are_checked_before_anything_is_drawn() {
         ),
         (&["song.mp3", "fps=30", "two.mp3"], whole("fps")),
         (&["song.mp3", "two.mp3", "out=a.mp4"], whole("out")),
-        (&["song.mp3", "scene=lake", "two.mp3"], each.into()),
-        (&["scene=lake", "song.mp3", "two.mp3", "scene=hall"], each.into()),
-        (&["scene=lake", "song.mp3", "two.mp3", "scene=none"], each.into()),
+        (&["song.mp3", "scene=lake", "two.mp3"], some.into()),
+        // Also when a setting of the song without one needs a scene.
+        (&["song.mp3", "scene=lake", "two.mp3", "size=2"], some.into()),
+        (&["scene=lake", "song.mp3", "two.mp3", "scene=hall"], ALL_RIGHT.into()),
+        (&["scene=lake", "song.mp3", "two.mp3", "scene=none"], some.into()),
         (&["scene=lake", "song.mp3", "two.mp3", "scene=lake"], ALL_RIGHT.into()),
         (&["song.mp3", "scene=none", "two.mp3"], ALL_RIGHT.into()),
         (&["song.mp3", "two.mp3", "size=2"], "size needs a scene. For example, write scene=lake before the first song.".into()),

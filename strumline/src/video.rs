@@ -69,10 +69,27 @@ pub fn stopped() -> bool {
     STOPPED.load(Relaxed)
 }
 
-/// Says which video could not be made, unless it was stopped. Ctrl-C also reaches ffmpeg, which may be the first to complain.
+/// The reason that comes first when the graphics chip fails while a video is being drawn.
+#[derive(Debug)]
+pub struct Undrawn;
+
+impl std::fmt::Display for Undrawn {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(
+            "The graphics chip could not draw a picture, most likely because its memory is full. Close other programs and run the same \
+             command again, or choose a smaller size. The finished pieces of a playlist are kept.",
+        )
+    }
+}
+
+/// Says which video could not be made, unless it was stopped or could not be drawn. Ctrl-C also reaches ffmpeg, which may be the
+/// first to complain.
 fn unless_stopped<T>(done: Result<T>, out: &Path) -> Result<T> {
     if done.is_err() && stopped() {
         bail!("stopped");
+    }
+    if done.as_ref().is_err_and(|why| why.is::<Undrawn>()) {
+        return done;
     }
     done.with_context(|| format!("Could not write {}", out.display()))
 }
@@ -194,29 +211,30 @@ fn write(
                 let artist = scope.spawn(move || {
                     for i in (w..frames).step_by(workers) {
                         let t = (first + i) as f64 / size.fps as f64;
-                        let (picture, light) = if bright {
+                        let drawn = if bright {
                             // Flicker is that of an ordinary screen: its limit was made for that.
-                            let light = film.light(t, size);
-                            (encoded(&light), squares(&ordinary(&light), size))
+                            film.light(t, size).map(|light| (encoded(&light), squares(&ordinary(&light), size)))
                         } else {
-                            let picture = film.picture(t, size);
-                            let light = squares(&picture, size);
-                            (picture, light)
+                            film.picture(t, size).map(|picture| {
+                                let light = squares(&picture, size);
+                                (picture, light)
+                            })
                         };
-                        if give.send((picture, light)).is_err() {
-                            return; // ffmpeg stopped
+                        let failed = drawn.is_err();
+                        if give.send(drawn).is_err() || failed {
+                            return; // ffmpeg stopped, or there is nothing more to send
                         }
                     }
                 });
                 (take, artist)
             })
             .unzip();
-        let mut send = || {
+        let mut send = || -> Result<()> {
             for i in 0..frames {
                 if STOPPED.load(Relaxed) {
-                    return Err(Error::other("stopped"));
+                    bail!("stopped");
                 }
-                let (frame, light) = lanes[i % workers].recv().map_err(|_| Error::other("a picture could not be drawn"))?;
+                let (frame, light) = lanes[i % workers].recv().context("a picture could not be drawn")??;
                 pipe.write_all(&frame)?;
                 watch.see(light);
                 progress(i + 1, frames);
@@ -233,8 +251,8 @@ fn write(
     });
     let done = child.wait()?;
     match sent {
-        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => bail!(e),
+        Err(e) if e.downcast_ref::<Error>().is_none_or(|e| e.kind() != std::io::ErrorKind::BrokenPipe) => Err(e),
         _ if !done.success() => bail!("ffmpeg stopped: {}", if why.is_empty() { done.to_string() } else { why }),
-        sent => sent.map(|()| watch.result()).map_err(Into::into),
+        sent => sent.map(|()| watch.result()),
     }
 }

@@ -5,6 +5,7 @@ use crate::film::Film;
 use crate::stage::{Actor, Role, Stage};
 use crate::timeline::Timeline;
 use crate::video::{Size, picture};
+use anyhow::Result;
 
 /// The figures on black.
 pub struct OnBlack<'a> {
@@ -13,13 +14,16 @@ pub struct OnBlack<'a> {
     pub figures: Vec<(usize, &'a dyn Scene)>,
 }
 
-/// The figures in a scene that they light.
-pub struct InScene<'a> {
+/// The figures in the scenes that they light. Those in the same scene light it together. Where the scene changes, both scenes are
+/// drawn whole, and one fades into the other.
+pub struct InScenes<'a> {
     pub timeline: &'a Timeline,
-    pub stage: &'a Stage,
-    /// Each with the number of its song.
-    pub actors: Vec<(usize, &'a Actor)>,
+    /// Each scene once, with its figures. Each of those comes with the number of its song.
+    pub scenes: Vec<(&'a Stage, Vec<(usize, &'a Actor)>)>,
 }
+
+/// A scene at a moment, with the figures in it, and how much of the scene is seen.
+type Seen<'a> = (&'a Stage, Vec<Role<'a>>, f64);
 
 /// The songs that are seen at a moment: what stands for each, how much of it is seen, and how far into its song that is.
 fn seen<'a, T: Copy>(timeline: &'a Timeline, songs: &'a [(usize, T)], t: f64) -> impl Iterator<Item = (T, f64, f64)> + 'a {
@@ -30,10 +34,10 @@ fn seen<'a, T: Copy>(timeline: &'a Timeline, songs: &'a [(usize, T)], t: f64) ->
 }
 
 impl Film for OnBlack<'_> {
-    fn picture(&self, t: f64, size: Size) -> Vec<u8> {
+    fn picture(&self, t: f64, size: Size) -> Result<Vec<u8>> {
         let mut figures = seen(self.timeline, &self.figures, t);
         let Some((figure, mut under, inside)) = figures.next() else {
-            return [0, 0, 0, 255].repeat(size.width as usize * size.height as usize);
+            return Ok([0, 0, 0, 255].repeat(size.width as usize * size.height as usize));
         };
         let mut sum = picture(figure, inside, size);
         for (figure, over, inside) in figures {
@@ -45,38 +49,75 @@ impl Film for OnBlack<'_> {
             let black = vec![0; sum.len()];
             add(&mut sum, under, &black, 0.0);
         }
-        sum
+        Ok(sum)
     }
 
-    fn light(&self, t: f64, size: Size) -> Vec<u16> {
+    fn light(&self, t: f64, size: Size) -> Result<Vec<u16>> {
         let mut sum = vec![0f32; size.width as usize * size.height as usize * 4];
         for (figure, strength, inside) in seen(self.timeline, &self.figures, t) {
-            for (sum, v) in sum.iter_mut().zip(light(figure, inside, size)) {
-                *sum += strength as f32 * VALUES[v as usize].powf(2.2);
+            add_light(&mut sum, &light(figure, inside, size), strength);
+        }
+        Ok(on_screen(&sum))
+    }
+}
+
+impl InScenes<'_> {
+    fn seen(&self, t: f64) -> Vec<Seen<'_>> {
+        let roles = |actors| seen(self.timeline, actors, t).map(|(actor, strength, inside)| Role { actor, inside, strength }).collect();
+        let mut scenes: Vec<Seen> = self.scenes.iter().map(|(stage, actors)| (*stage, roles(actors), 1.0)).collect();
+        if scenes.len() > 1 {
+            scenes.retain(|(_, roles, _)| !roles.is_empty());
+        }
+        if scenes.len() > 1 {
+            for (_, roles, share) in &mut scenes {
+                // The scene fades, so its figures do not fade in it as well.
+                *share = roles.iter().map(|role| role.strength).sum();
+                roles.iter_mut().for_each(|role| role.strength /= *share);
             }
         }
-        sum.iter().map(|v| half(v.powf(1.0 / 2.2))).collect()
+        scenes
     }
 }
 
-impl InScene<'_> {
-    fn roles(&self, t: f64) -> Vec<Role<'_>> {
-        seen(self.timeline, &self.actors, t).map(|(actor, strength, inside)| Role { actor, inside, strength }).collect()
+impl Film for InScenes<'_> {
+    fn picture(&self, t: f64, size: Size) -> Result<Vec<u8>> {
+        let mut scenes = self.seen(t).into_iter();
+        let (stage, roles, mut under) = scenes.next().expect("a scene is seen at every moment");
+        let mut sum = stage.with(&roles, t, size)?;
+        for (stage, roles, over) in scenes {
+            add(&mut sum, under, &stage.with(&roles, t, size)?, over);
+            under = 1.0;
+        }
+        Ok(sum)
     }
-}
 
-impl Film for InScene<'_> {
-    fn picture(&self, t: f64, size: Size) -> Vec<u8> {
-        self.stage.with(&self.roles(t), t, size)
-    }
-
-    fn light(&self, t: f64, size: Size) -> Vec<u16> {
-        self.stage.light_with(&self.roles(t), t, size)
+    fn light(&self, t: f64, size: Size) -> Result<Vec<u16>> {
+        let scenes = self.seen(t);
+        if let [(stage, roles, _)] = &scenes[..] {
+            return stage.light_with(roles, t, size);
+        }
+        let mut sum = vec![0f32; size.width as usize * size.height as usize * 4];
+        for (stage, roles, share) in &scenes {
+            add_light(&mut sum, &stage.light_with(roles, t, size)?, *share);
+        }
+        Ok(on_screen(&sum))
     }
 
     fn has_grain(&self) -> bool {
         true
     }
+}
+
+/// Adds the light of a picture that `Film::light` gave, times its strength.
+fn add_light(sum: &mut [f32], light: &[u16], strength: f64) {
+    for (sum, v) in sum.iter_mut().zip(light) {
+        *sum += strength as f32 * VALUES[*v as usize].powf(2.2);
+    }
+}
+
+/// The same light with values as on the screen, as `Film::light` gives it.
+fn on_screen(sum: &[f32]) -> Vec<u16> {
+    sum.iter().map(|v| half(v.powf(1.0 / 2.2))).collect()
 }
 
 /// Puts into `sum` the light of both pictures, each times its strength. Light adds up, which numbers on the screen do not.

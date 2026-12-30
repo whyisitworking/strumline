@@ -15,7 +15,7 @@ pub mod survey;
 use crate::bright::light;
 use crate::draw::Scene;
 use crate::film::Film;
-use crate::video::{Size, picture};
+use crate::video::{Size, Undrawn, picture};
 use anyhow::{Context, Result};
 use bytemuck::{Pod, Zeroable};
 use gpu::{Frame, Gpu, Shader, Texture};
@@ -253,7 +253,7 @@ impl Stage {
         let actor = stage.actor(figure, end, 0.0, &wish);
         stage.figures.push(actor);
         // One picture to try, because a picture needs more than the scene does.
-        stage.gpu.careful(|| stage.draw(&stage.own(0.0), 0.0, size, false)).flatten().with_context(|| too_large(size))?;
+        stage.draw(&stage.own(0.0), 0.0, size, false).with_context(|| too_large(size))?;
         Ok(stage)
     }
 
@@ -286,7 +286,7 @@ impl Stage {
         });
         let (tools, plates, backdrop) = made.with_context(|| too_large(size))??;
         let stage = Stage { gpu, tools, backdrop, plates, rules, home, plane, end, size, grain: GRAIN, figures: vec![] };
-        stage.gpu.careful(|| stage.draw(&[], 0.0, size, false)).flatten().with_context(|| too_large(size))?;
+        stage.draw(&[], 0.0, size, false).with_context(|| too_large(size))?;
         Ok(stage)
     }
 
@@ -305,13 +305,13 @@ impl Stage {
     }
 
     /// The picture of the scene at the moment `t` of the video, lit by these figures.
-    pub fn with(&self, roles: &[Role], t: f64, size: Size) -> Vec<u8> {
-        self.draw(roles, t, size, false).expect("the graphics chip stopped")
+    pub fn with(&self, roles: &[Role], t: f64, size: Size) -> Result<Vec<u8>> {
+        self.draw(roles, t, size, false).context(Undrawn)
     }
 
     /// The same with light brighter than white, as `bright` describes.
-    pub fn light_with(&self, roles: &[Role], t: f64, size: Size) -> Vec<u16> {
-        bytemuck::pod_collect_to_vec(&self.draw(roles, t, size, true).expect("the graphics chip stopped"))
+    pub fn light_with(&self, roles: &[Role], t: f64, size: Size) -> Result<Vec<u16>> {
+        Ok(bytemuck::pod_collect_to_vec(&self.draw(roles, t, size, true).context(Undrawn)?))
     }
 
     /// The figures that the stage was made with, at a moment.
@@ -371,11 +371,11 @@ fn soft_edges(rules: &Rules, survey: &Survey, moved: bool) -> [f32; 2] {
 }
 
 impl Film for Stage {
-    fn picture(&self, t: f64, size: Size) -> Vec<u8> {
+    fn picture(&self, t: f64, size: Size) -> Result<Vec<u8>> {
         self.with(&self.own(t), t, size)
     }
 
-    fn light(&self, t: f64, size: Size) -> Vec<u16> {
+    fn light(&self, t: f64, size: Size) -> Result<Vec<u16>> {
         self.light_with(&self.own(t), t, size)
     }
 

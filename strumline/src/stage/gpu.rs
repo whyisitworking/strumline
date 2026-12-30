@@ -1,8 +1,9 @@
 //! The graphics chip: runs shaders on pictures and reads the result back.
 use crate::video::Size;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use bytemuck::NoUninit;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::{BindGroupDescriptor, BindGroupEntry, BindingResource, BufferUsages, TextureFormat, TextureUsages};
 
@@ -15,6 +16,8 @@ pub struct Gpu {
     show_light: Shader,
     /// Working textures that no picture is using now.
     spare: Mutex<Vec<Desk>>,
+    /// How many pictures were begun.
+    begun: AtomicU32,
 }
 
 /// A compute shader with a `main` that covers its output in squares of 8 x 8. Its bindings are, in this order: its numbers,
@@ -54,7 +57,7 @@ impl Gpu {
         let (device, queue) = pollster::block_on(adapter.request_device(&wanted)).context(NONE)?;
         let show = compile(&device, "show", include_str!("show.wgsl"));
         let show_light = compile(&device, "show_light", include_str!("show_light.wgsl"));
-        Ok(Gpu { device, queue, show, show_light, spare: Mutex::default() })
+        Ok(Gpu { device, queue, show, show_light, spare: Mutex::default(), begun: AtomicU32::new(0) })
     }
 
     pub fn shader(&self, name: &str, wgsl: &str) -> Shader {
@@ -111,19 +114,31 @@ impl Gpu {
     pub fn work(&self, body: impl FnOnce(&mut Frame)) {
         let mut frame = self.start(vec![]);
         body(&mut frame);
-        self.wait(self.queue.submit([frame.encoder.finish()]));
+        self.wait(self.queue.submit([frame.encoder.finish()])).expect("the graphics chip stopped");
     }
 
     /// Makes one picture: `body` runs the shaders and says what to show. Many threads can do this at once.
-    /// A `bright` one has light brighter than white, in 16-bit floats.
+    /// A `bright` one has light brighter than white, in 16-bit floats. What the graphics chip refuses is an error, as in `careful`.
     pub fn frame(&self, size: Size, bright: bool, body: impl FnOnce(&mut Frame)) -> Result<Vec<u8>> {
+        self.careful(|| self.make(size, bright, body)).flatten()
+    }
+
+    fn make(&self, size: Size, bright: bool, body: impl FnOnce(&mut Frame)) -> Result<Vec<u8>> {
         let desk = self.spare.lock().unwrap().pop().unwrap_or_default();
         let length = size.width as u64 * size.height as u64 * if bright { 8 } else { 4 };
         let result = desk.result.filter(|r| r[0].size() == length).unwrap_or_else(|| {
-            [BufferUsages::STORAGE | BufferUsages::COPY_SRC, BufferUsages::MAP_READ | BufferUsages::COPY_DST].map(|usage| {
-                self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: length, usage, mapped_at_creation: false })
+            let shown = (length, BufferUsages::STORAGE | BufferUsages::COPY_SRC);
+            // With room for the stamp.
+            let read = (length + 4, BufferUsages::MAP_READ | BufferUsages::COPY_DST);
+            [shown, read].map(|(size, usage)| {
+                self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage, mapped_at_creation: false })
             })
         });
+        // wgpu does not notice when the graphics chip gives up on its work, for example for want of memory. Then an older picture
+        // would be read. So the last step of every picture leaves a number that no picture before it had.
+        let stamp = self.begun.fetch_add(1, Relaxed).wrapping_add(1).to_le_bytes();
+        let about = BufferInitDescriptor { label: None, contents: &stamp, usage: BufferUsages::COPY_SRC };
+        let stamped = self.device.create_buffer_init(&about);
         let mut frame = self.start(desk.textures);
         body(&mut frame);
         let shown = frame.shown.take().expect("every picture shows something");
@@ -131,10 +146,16 @@ impl Gpu {
         let bind = [(0, BindingResource::TextureView(&shown.view)), (1, result[0].as_entire_binding())];
         frame.dispatch(if bright { &self.show_light } else { &self.show }, bind, shown.width(), shown.height());
         frame.encoder.copy_buffer_to_buffer(&result[0], 0, &result[1], 0, length);
+        frame.encoder.copy_buffer_to_buffer(&stamped, 0, &result[1], length, 4);
         let sent = self.queue.submit([frame.encoder.finish()]);
         result[1].map_async(wgpu::MapMode::Read, .., |_| {});
-        self.wait(sent);
-        let pixels = result[1].get_mapped_range(..)?.to_vec();
+        self.wait(sent)?;
+        let pixels = {
+            let read = result[1].get_mapped_range(..)?;
+            let (pixels, last) = read.split_at(length as usize);
+            ensure!(last == stamp, "The graphics chip did not finish its work");
+            pixels.to_vec()
+        };
         result[1].unmap();
         // Textures that this picture had no use for, such as those of another size, are let go.
         self.spare.lock().unwrap().push(Desk { textures: frame.used, result: Some(result) });
@@ -145,8 +166,9 @@ impl Gpu {
         Frame { gpu: self, encoder: self.device.create_command_encoder(&Default::default()), spare, used: vec![], shown: None }
     }
 
-    fn wait(&self, sent: Option<wgpu::SubmissionIndex>) {
-        self.device.poll(wgpu::PollType::Wait { submission_index: sent, timeout: None }).expect("the graphics chip stopped");
+    fn wait(&self, sent: Option<wgpu::SubmissionIndex>) -> Result<()> {
+        self.device.poll(wgpu::PollType::Wait { submission_index: sent, timeout: None }).context("The graphics chip stopped")?;
+        Ok(())
     }
 }
 
