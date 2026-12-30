@@ -1,6 +1,6 @@
 //! Draws pictures a little ahead of the sound, on several threads.
-use crate::draw::Scene;
-use crate::video::{Size, picture, workers};
+use crate::film::Film;
+use crate::video::{Size, workers};
 use std::collections::BTreeMap;
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Instant;
@@ -50,7 +50,7 @@ fn due(t: f64) -> usize {
 
 impl Painter {
     /// Starts the threads, runs `body`, then stops them.
-    pub fn run<R>(scene: &dyn Scene, end: f64, size: Size, body: impl FnOnce(&Painter) -> R) -> R {
+    pub fn run<R>(film: &(impl Film + ?Sized), end: f64, size: Size, body: impl FnOnce(&Painter) -> R) -> R {
         let work = Work {
             now: 0.0,
             size,
@@ -67,7 +67,7 @@ impl Painter {
         let painter = Painter { work: Mutex::new(work), changed: Condvar::new(), last: due(end) };
         std::thread::scope(|scope| {
             for _ in 0..workers() {
-                scope.spawn(|| painter.draw(scene));
+                scope.spawn(|| painter.draw(film));
             }
             // Dropped when `body` ends or panics. Without it the threads would wait for ever.
             let _stop = OnDrop(|| {
@@ -120,7 +120,7 @@ impl Painter {
     }
 
     /// What each thread does until it is told to stop.
-    fn draw(&self, scene: &dyn Scene) {
+    fn draw(&self, film: &(impl Film + ?Sized)) {
         let _failed = OnDrop(|| {
             if std::thread::panicking() {
                 self.lock().failed = true;
@@ -143,7 +143,7 @@ impl Painter {
             drop(work);
 
             let start = Instant::now();
-            let pixels = picture(scene, number as f64 / RATE, size);
+            let pixels = film.picture(number as f64 / RATE, size);
             let pixels = pixels.as_chunks::<4>().0.iter().map(|p| u32::from_le_bytes([p[0], p[1], p[2], p[3]])).collect();
             let took = start.elapsed().as_secs_f64();
 

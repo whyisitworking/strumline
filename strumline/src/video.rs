@@ -1,6 +1,7 @@
 //! Pictures and sound in, a finished MP4 out.
 use crate::audio::{file_url, start};
 use crate::draw::{Scene, WIDTH};
+use crate::film::Film;
 use anyhow::{Context, Result, bail};
 use skia_safe::{AlphaType, ColorType, ImageInfo, surfaces};
 use std::fs::File;
@@ -23,7 +24,7 @@ pub const DRAFT: Size = Size { width: 540, height: 960, fps: 30 };
 pub const SOUND_RATE: u32 = 48_000;
 
 /// One picture, as rows of blue, green, red and an unused byte.
-pub fn picture(scene: &dyn Scene, t: f64, size: Size) -> Vec<u8> {
+pub fn picture(scene: &(impl Scene + ?Sized), t: f64, size: Size) -> Vec<u8> {
     let row = size.width as usize * 4;
     let mut pixels = vec![0; row * size.height as usize];
     let info = ImageInfo::new((size.width, size.height), ColorType::BGRA8888, AlphaType::Premul, None);
@@ -54,7 +55,7 @@ impl Drop for Leftovers<'_> {
 }
 
 /// Draws every frame and saves it with `sound`. `progress` hears how many frames are done, out of how many.
-pub fn save(scene: &dyn Scene, sound: &[f32], end: f64, size: Size, out: &Path, progress: impl Fn(usize, usize)) -> Result<()> {
+pub fn save(film: &(impl Film + ?Sized), sound: &[f32], end: f64, size: Size, out: &Path, progress: impl Fn(usize, usize)) -> Result<()> {
     let said = || format!("Could not write {}", out.display());
     let [pictures, samples] = ["part.mp4", "part.f32"].map(|e| out.with_extension(e));
     // The sound file is also the lock: two runs writing the same video would ruin it.
@@ -69,11 +70,11 @@ pub fn save(scene: &dyn Scene, sound: &[f32], end: f64, size: Size, out: &Path, 
     lock.set_len(0).with_context(said)?;
     let sound = &sound[..sound.len().min((end * SOUND_RATE as f64).round() as usize * 2)];
     lock.write_all(&sound.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>()).with_context(said)?;
-    write(scene, end, size, &files[0], &files[1], progress).with_context(said)?;
+    write(film, end, size, &files[0], &files[1], progress).with_context(said)?;
     std::fs::rename(&files[0], out).with_context(said)
 }
 
-fn write(scene: &dyn Scene, end: f64, size: Size, out: &Path, samples: &Path, progress: impl Fn(usize, usize)) -> Result<()> {
+fn write(film: &(impl Film + ?Sized), end: f64, size: Size, out: &Path, samples: &Path, progress: impl Fn(usize, usize)) -> Result<()> {
     let mut child = start(
         Command::new("ffmpeg")
             .args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr0"])
@@ -106,7 +107,7 @@ fn write(scene: &dyn Scene, end: f64, size: Size, out: &Path, samples: &Path, pr
                 let (give, take) = sync_channel(2);
                 let artist = scope.spawn(move || {
                     for i in (w..frames).step_by(workers) {
-                        if give.send(picture(scene, i as f64 / size.fps as f64, size)).is_err() {
+                        if give.send(film.picture(i as f64 / size.fps as f64, size)).is_err() {
                             return; // ffmpeg stopped
                         }
                     }
