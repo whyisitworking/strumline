@@ -6,7 +6,7 @@ use super::{Backdrop, Ground, Rules, Site, Tools, View, scene_shader};
 use anyhow::Result;
 use bytemuck::{Pod, Zeroable};
 
-pub const FILES: Files = files!("../../../skills/glow-scenes/scenes/forest");
+pub const FILES: Files = files!("../../scenes/forest");
 
 /// The faint light that is there without the figure: the picture of it, times this.
 const FAINT: [f32; 3] = [0.7; 3];
