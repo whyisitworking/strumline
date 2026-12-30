@@ -2,6 +2,7 @@
 mod common;
 use common::{RATE, folder, plucks};
 use std::collections::BTreeSet;
+use std::io::BufRead;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -461,6 +462,33 @@ fn edits_and_notes_are_never_lost() {
     std::fs::write(&ev, read(&ev).replace("ev.mp4", "new.mp4")).unwrap();
     assert_eq!(drawn(&dir, "ev-draft.parts", &["ev.playlist", "--draft"]), (0, before.len()));
     assert!(dir.join("new.mp4").is_file());
+}
+
+#[test]
+fn timings_changed_while_the_songs_are_heard_are_drawn_next_time() {
+    let dir = folder("several-timings");
+    // A length that JSON does not give back to the last digit.
+    for (kind, name) in ["a.wav", "b.wav"].iter().enumerate() {
+        song(&dir, name, 3.35, kind);
+    }
+    let (command, parts) = (["join=1", "a.wav", "b.wav", "--draft", "--force"], "several-timings-draft.parts");
+    // Timings just heard and timings read back give the same pieces.
+    assert_eq!(drawn(&dir, parts, &command), (3, 3));
+    assert_eq!(drawn(&dir, parts, &command), (0, 3));
+
+    // The second song takes a while to hear, and the timings of the first are changed meanwhile.
+    song(&dir, "b.wav", 12.0, 1);
+    let mut run = Command::new(env!("CARGO_BIN_EXE_strumline")).current_dir(&dir).args(command).stdout(Stdio::piped()).spawn().unwrap();
+    let mut said = std::io::BufReader::new(run.stdout.take().unwrap()).lines();
+    assert!(said.any(|line| line.unwrap().starts_with("Listening to song 2")));
+    let file = dir.join("a.timing.json");
+    let mut timing: serde_json::Value = serde_json::from_str(&read(&file)).unwrap();
+    timing["strums"].as_array_mut().unwrap().truncate(3);
+    std::fs::write(&file, timing.to_string()).unwrap();
+    said.for_each(drop);
+    assert!(run.wait().unwrap().success());
+    // The first song and its join.
+    assert_eq!(drawn(&dir, parts, &command), (2, 3));
 }
 
 #[test]

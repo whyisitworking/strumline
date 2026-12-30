@@ -375,7 +375,7 @@ struct Recipe<'a> {
 #[derive(Serialize)]
 struct SongRecipe<'a> {
     song: &'a str,
-    timing: String,
+    timing: &'a str,
     strums: Option<&'a str>,
     from: f64,
     to: Option<f64>,
@@ -394,11 +394,10 @@ struct SongRecipe<'a> {
 
 fn keys(asked: &Asked, plan: &Plan, pieces: &[Piece]) -> Result<Vec<String>> {
     let program = fingerprint(&std::env::current_exe()?)?;
-    let timings = asked
-        .songs
-        .iter()
-        .map(|wish| fingerprint(&beside(&wish.song, &wish.part, wish.strums.as_deref(), ".timing.json")))
-        .collect::<Result<Vec<_>>>()?;
+    // The timings that are drawn, not the files: those may be changed while the songs are heard.
+    // A length read back from a file can be off in its last digit, so it counts in millionths of a second.
+    let timing = |timing: &Timing| parts::key(&Timing { end: (timing.end * 1e6).round(), ..timing.clone() });
+    let timings = plan.timings.iter().map(timing).collect::<Result<Vec<_>>>()?;
     let Size { width, height, fps } = asked.size;
     let scene = asked.songs[0].place.map(|place| place.name());
     let frames = plan.timeline.frames();
@@ -410,7 +409,7 @@ fn keys(asked: &Asked, plan: &Plan, pieces: &[Piece]) -> Result<Vec<String>> {
                 |middle: usize, half: usize| first < (middle + half) as i64 && first + piece.frames as i64 > middle as i64 - half as i64;
             SongRecipe {
                 song: &timing.song,
-                timing: timings[i].clone(),
+                timing: &timings[i],
                 strums: timing.strums_from.as_ref().map(|track| track.print.as_str()),
                 from: wish.part.from,
                 to: wish.part.to,
