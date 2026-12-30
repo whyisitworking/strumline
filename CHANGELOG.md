@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 - 2026-12-30
 
 - Scenes are part of `strumline` now: `strumline song.mp3 visual=ring scene=lake`, at 60 frames a second, with `size=`, `x=` and `y=` for the figure. They no longer need Python, and are about twice as fast.
 - `compose` is gone, and updating removes it. Scenes that you added cannot be used for now; the update moves them to `~/.cache/strumline-replaced/`.
@@ -10,12 +10,18 @@
 - `--still 0:50,1:10` saves pictures instead of a video.
 - Ten palettes for the figures, or your own colours: `strumline song.mp3 visual=ring colour=ember`, or `colour="#ff5a3c+#ffc9a8"`.
 - Several songs in one video: `strumline scene=lake "Song A.wav" "Song B.wav"`. The figures change smoothly from song to song in one scene. The songs and their settings are kept in a `.playlist` file that you can change, only what changed is drawn again, and a stopped run continues.
-- New settings: `join`, `part`, `strums` and `out`. `--check` shows what would be made, and `--force` replaces a video that is already there.
+- New settings: `join`, `part`, `strums`, `fps` and `out`. `--check` shows what would be made, and `--force` replaces a video that is already there.
 - Figures now die away gently after the end of their song.
 - Videos of any size, on black or in a scene, for one song or several: `width=1920 height=1080`, each an even number from 240 to 3840.
 - `--preview` also plays a figure in its scene.
 - Settings such as `visual=ring` after the song. `--visual` and the other options work as before, but not together with settings.
 - Without a figure, `strumline song.mp3` draws the ring.
+- `--version` says which version you have.
+- Changes that you make to a `.timing.json` file by hand are never lost: listening again keeps every earlier version, as `.bak`, `.bak2` and so on.
+- Two runs on the same song at the same time no longer fail. The second one waits and uses the timings of the first.
+- Fixed: for some parts, such as from 1:30.21, the saved timings were never used again.
+- Fixed: timings that you changed while a playlist was still listening to its songs were not drawn.
+- Ctrl-C always says "stopped". When the graphics chip refuses a video, the message says why.
 
 ## 0.1.0 - 2026-12-30
 
