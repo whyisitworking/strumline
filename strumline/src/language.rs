@@ -9,12 +9,16 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 /// Every setting there is, in the order they are written in.
-pub const SETTINGS: [&str; 14] =
-    ["visual", "colour", "scene", "size", "x", "y", "join", "part", "strums", "fps", "width", "height", "hdr", "out"];
+pub const SETTINGS: [&str; 17] = [
+    "visual", "colour", "scene", "size", "x", "y", "light", "haze", "glow", "join", "part", "strums", "fps", "width", "height", "hdr",
+    "out",
+];
 /// Those that describe the whole video, and so stand before the first song.
 pub const WHOLE: [&str; 5] = ["fps", "width", "height", "hdr", "out"];
-/// Those that say where the figure is in its scene.
-pub const PLACING: [&str; 3] = ["size", "x", "y"];
+/// Those that need a scene.
+pub const IN_SCENE: [&str; 5] = ["size", "x", "y", "light", "haze"];
+/// Those whose value `number` reads.
+pub const NUMBERS: [&str; 9] = ["size", "x", "y", "light", "haze", "glow", "join", "width", "height"];
 const MOST_CODES: usize = 5;
 
 #[derive(Debug, PartialEq)]
@@ -71,10 +75,13 @@ pub fn scene(value: &str) -> Result<Option<Place>> {
     Err(unknown("scene", value, &known))
 }
 
-/// A value of `size`, `x`, `y`, `join`, `width` or `height`. Only digits, with a point between them if needed.
+/// A value of one of `NUMBERS`. Only digits, with a point between them if needed.
 pub fn number(name: &str, value: &str) -> Result<f64> {
     let (kind, low, high, example) = match name {
         "size" => ("a number", 0.1, 4.0, "1.2"),
+        "light" => ("a number", 0.3, 2.0, "0.6"),
+        "haze" => ("a number", 0.0, 2.0, "1.5"),
+        "glow" => ("a number", 0.0, 2.0, "0.5"),
         "join" => ("a number", 1.0, 10.0, "4"),
         "width" => ("an even number", 240.0, 3840.0, "1920"),
         "height" => ("an even number", 240.0, 3840.0, "1080"),

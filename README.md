@@ -98,7 +98,7 @@ Choose one with `scene=`. Any figure works in any scene.
 | **`rain-window`** | **`desert`** | **`star-chart`** |
 | <img src="docs/images/rain-window.jpg" width="270" alt="Raindrops on a window over a city"> | <img src="docs/images/desert.jpg" width="270" alt="Dunes under the Milky Way"> | <img src="docs/images/star-chart.jpg" width="270" alt="Gold ink on a dark star chart"> |
 
-`size=1.2` makes the figure larger, and `x=0.4 y=0.5` moves its middle.
+`size=1.2` makes the figure larger, and `x=0.4 y=0.5` moves its middle. `light=0.6` makes the scene darker, and `haze=1.5` mistier.
 
 You cannot add your own scenes for now.
 
@@ -147,6 +147,9 @@ Settings describe the video, and are written `name=value`. With one song, those 
 | `scene=lake` | The [scene](#scenes). With several songs, it stands before the first |
 | `size=1.2` | In a scene, how large the figure is. 1 is normal |
 | `x=0.4 y=0.5` | In a scene, where the middle of the figure is: 0 is the left or top edge, 1 the right or bottom |
+| `light=0.6` | In a scene, how brightly the figure lights it, from 0.3 to 2. 1 is normal. The figure itself stays as bright as it is |
+| `haze=1.5` | In a scene, how much mist there is, from 0 for clear air to 2. 1 is normal. The star chart has none |
+| `glow=0.5` | How much the figure brightens on each strum, from 0 for a steady light to 2. 1 is normal. It moves the same |
 | `part=0:20-0:50` | Use only this part of the song. `part=0:20-end` goes to its end |
 | `strums=guitar.wav` | Find the strums in a separate track of the same song |
 | `join=6` | With several songs, the seconds of change into this song, from 1 to 10. Normally 4. The sound of the songs does not overlap |

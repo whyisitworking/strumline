@@ -14,7 +14,8 @@ use strumline::fern::Fern;
 use strumline::film::Film;
 use strumline::flicker::LIMIT;
 use strumline::language::{
-    Colour, Group, Item, PLACING, SETTINGS, WHOLE, arrange, colour, command, fps, hdr, item, number, part, part_value, scene, unknown,
+    Colour, Group, IN_SCENE, Item, NUMBERS, SETTINGS, WHOLE, arrange, colour, command, fps, hdr, item, number, part, part_value, scene,
+    unknown,
 };
 use strumline::look::Look;
 use strumline::loudness;
@@ -105,10 +106,23 @@ struct Wish {
     /// Where the figure is. Without a scene it is on black.
     place: Option<Place>,
     spot: layout::Wish,
+    /// How much the figure brightens on a strum. 1 is normal.
+    glow: f64,
     part: Part,
     strums: Option<PathBuf>,
     /// Seconds of change into this song.
     join: f64,
+}
+
+impl Wish {
+    /// The numbers that change the picture and are not at their normal value, in the order of `SETTINGS`.
+    fn numbers(&self) -> impl Iterator<Item = (&'static str, f64)> {
+        let unusual = |value: f64| Some(value).filter(|value| *value != 1.0);
+        let layout::Wish { size, x, y, light, haze } = self.spot;
+        let all =
+            [("size", unusual(size)), ("x", x), ("y", y), ("light", unusual(light)), ("haze", unusual(haze)), ("glow", unusual(self.glow))];
+        all.into_iter().filter_map(|(name, value)| Some((name, value?)))
+    }
 }
 
 /// Everything that was asked for, checked.
@@ -131,7 +145,7 @@ fn check(name: &str, value: &str) -> Result<()> {
         "scene" => drop(scene(value)?),
         "fps" => drop(fps(value)?),
         "hdr" => drop(hdr(value)?),
-        "size" | "x" | "y" | "join" | "width" | "height" => drop(number(name, value)?),
+        _ if NUMBERS.contains(&name) => drop(number(name, value)?),
         "part" => drop(part(value)?),
         // Files are looked for once it is known which settings count.
         "strums" | "out" => {}
@@ -310,7 +324,7 @@ fn one_way(all: &Group, songs: &[(PathBuf, Group)], cli: &Cli) -> Result<()> {
 /// What is asked for one song, by its settings and those for all songs together.
 fn wish(song: &Path, settings: &Group, place: Option<Place>, several: bool, cli: &Cli) -> Result<Wish> {
     let mut spot = layout::Wish::default();
-    for name in PLACING {
+    for name in IN_SCENE {
         let Some(value) = settings.get(name) else { continue };
         if place.is_none() {
             ensure!(!several, "{name} needs a scene. For example, write scene=lake before the first song.");
@@ -321,7 +335,9 @@ fn wish(song: &Path, settings: &Group, place: Option<Place>, several: bool, cli:
         match name {
             "size" => spot.size = value,
             "x" => spot.x = Some(value),
-            _ => spot.y = Some(value),
+            "y" => spot.y = Some(value),
+            "light" => spot.light = value,
+            _ => spot.haze = value,
         }
     }
     // An empty file name is the same as none.
@@ -333,6 +349,7 @@ fn wish(song: &Path, settings: &Group, place: Option<Place>, several: bool, cli:
         turn: cli.colour.unwrap_or(0),
         place,
         spot,
+        glow: settings.get("glow").map(|value| number("glow", value)).transpose()?.unwrap_or(1.0),
         part: settings.get("part").map(|value| part(value)).transpose()?.unwrap_or(cli.hearing.part()),
         strums: strums.or_else(|| cli.hearing.strums_from.clone()),
         join: settings.get("join").map(|value| number("join", value)).transpose()?.unwrap_or(4.0),
@@ -368,14 +385,14 @@ fn page(wish: &Wish, size: Size) -> Page {
     if wish.place.is_some() { Page::TALL } else { Page::of(size) }
 }
 
-fn draw(visual: Visual, look: Look, timing: &Timing, page: Page) -> Result<Box<dyn Scene>> {
+fn draw(visual: Visual, look: Look, timing: &Timing, page: Page, glow: f64) -> Result<Box<dyn Scene>> {
     Ok(match visual {
-        Visual::Unfurl => Box::new(Unfurl::from_timing(timing, look).on(page)),
-        Visual::Curl => Box::new(Curl::from_timing(timing, look).on(page)),
-        Visual::OneLine => Box::new(OneLine::from_timing(timing, look)?.on(page)),
-        Visual::Fern => Box::new(Fern::from_timing(timing, look).on(page)),
-        Visual::Circles => Box::new(Circles::from_timing(timing, look).on(page)),
-        Visual::Ring => Box::new(Ring::from_timing(timing, look).on(page)),
+        Visual::Unfurl => Box::new(Unfurl::from_timing(timing, look).on(page).glowing(glow)),
+        Visual::Curl => Box::new(Curl::from_timing(timing, look).on(page).glowing(glow)),
+        Visual::OneLine => Box::new(OneLine::from_timing(timing, look)?.on(page).glowing(glow)),
+        Visual::Fern => Box::new(Fern::from_timing(timing, look).on(page).glowing(glow)),
+        Visual::Circles => Box::new(Circles::from_timing(timing, look).on(page).glowing(glow)),
+        Visual::Ring => Box::new(Ring::from_timing(timing, look).on(page).glowing(glow)),
     })
 }
 
@@ -391,12 +408,8 @@ fn label(wish: &Wish, visual: Visual, shape: &str) -> String {
     for word in [colours, place].iter().filter(|word| !word.is_empty()) {
         label += &format!("-{word}");
     }
-    let spot = &wish.spot;
-    let size = Some(spot.size).filter(|size| *size != 1.0);
-    for (name, value) in PLACING.into_iter().zip([size, spot.x, spot.y]) {
-        if let Some(value) = value {
-            label += &format!("-{name}{value}");
-        }
+    for (name, value) in wish.numbers() {
+        label += &format!("-{name}{value}");
     }
     label + shape
 }
@@ -539,7 +552,7 @@ fn main() -> Result<()> {
         None => Look::default(),
     };
     let label = label(&wish, visual, &shape);
-    let scene = draw(visual, look, &timing, page(&wish, size))?;
+    let scene = draw(visual, look, &timing, page(&wish, size), wish.glow)?;
     let place = wish.place;
     let film: Box<dyn Film> = match place {
         Some(place) => {

@@ -55,6 +55,9 @@ strumline hdr=on fps=30 "Song.mp3" visual=ring scene=lake part=0:40-1:20 --draft
 |---|---|
 | `part=0:40-1:20` | Only this part. `part=0:40-end` goes to the end |
 | `size=1.2` | Figure a fifth larger, in a scene. `x=` and `y=` (0 to 1) move its middle |
+| `light=0.6` | How brightly the figure lights the scene, 0.3 to 2. Normally 1 |
+| `haze=1.5` | How much mist, in a scene: 0 is clear air, 1 normal, 2 the most. Nothing in the star chart |
+| `glow=0.5` | How much the figure brightens on a strum: 0 is a steady light, 1 normal, 2 the most. Also on black |
 | `strums=guitar.wav` | Find the strums in a separate track of the same song |
 
 | Option | Meaning |

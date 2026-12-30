@@ -89,6 +89,8 @@ fn a_change_redraws_only_what_it_touches() {
     // The palette or figure of one song: that song and its joins.
     assert_eq!(change(1, &set("colour", "#2f9dff")), (3, 7));
     assert_eq!(change(3, &set("visual", "unfurl")), (2, 7));
+    assert_eq!(change(1, &set("glow", "0.5")), (3, 7));
+    assert_eq!(change(1, &set("glow", "0.50")), (0, 7));
     // A song replaced by another of the same length: the same.
     song(&dir, "c.wav", 3.0, 7);
     assert_eq!(drawn(&dir, parts, &run), (3, 7));
@@ -166,11 +168,37 @@ fn the_normal_size_on_black_can_be_written_out() {
     let list = dir.join("several-normal.playlist");
     std::fs::write(&list, "join=1\n\na.wav\nb.wav\n").unwrap();
     good(&dir, &["width=1080", "height=1920", "a.wav", "b.wav", "--check"]);
+    good(&dir, &["glow=1", "a.wav", "b.wav", "--check"]);
     // Also when the file has a scene that no song uses.
     std::fs::write(&list, "scene=lake join=1\n\na.wav  scene=none\nb.wav  scene=none\n").unwrap();
     good(&dir, &["width=1080", "height=1920", "scene=none", "a.wav", "b.wav", "--check"]);
     let said = refused(&dir, &["width=1920", "height=1080", "a.wav", "b.wav", "--check"]);
     assert!(said.contains("width"), "{said}");
+}
+
+#[test]
+fn light_and_haze_are_for_each_song() {
+    let dir = folder("several-mood");
+    song(&dir, "a.wav", 3.0, 0);
+    song(&dir, "b.wav", 3.0, 1);
+    let both = |place: &'static str| [place, "join=1", "a.wav", "light=0.5", "b.wav", "haze=2.0", "glow=0", "--check"];
+    let none = "haze does nothing in the star chart, which has none.";
+    let said = good(&dir, &both("scene=lake"));
+    assert!(said.contains("scene=lake light=0.5\n") && said.contains("scene=lake haze=2 glow=0\n") && !said.contains(none), "{said}");
+    assert!(good(&dir, &both("scene=star-chart")).contains(none));
+    if gpu().is_none() {
+        return;
+    }
+    let parts = "several-mood-star-chart-240x240-30fps.parts";
+    let small = ["width=240", "height=240", "fps=30", "scene=star-chart", "join=1", "a.wav", "b.wav"];
+    assert_eq!(drawn(&dir, parts, &small), (3, 3));
+    let list = dir.join("several-mood.playlist");
+    for (setting, new) in [("light=0.5", 2), ("haze=2", 2), ("haze=2", 0)] {
+        let text = read(&list);
+        let text = if new > 0 { text.trim_end().to_owned() + &format!("  {setting}\n") } else { text };
+        std::fs::write(&list, text).unwrap();
+        assert_eq!(drawn(&dir, parts, &["several-mood.playlist", "--force"]), (new, 3), "{setting}");
+    }
 }
 
 #[test]

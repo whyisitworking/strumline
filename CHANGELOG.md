@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Three settings for the mood, for one song or for each song of a playlist: `light` for how brightly the figure lights its scene, `haze` for how much mist there is, and `glow` for how much the figure brightens on each strum. At 1, or not written, everything looks as before.
+
 ## 0.2.0 - 2026-12-30
 
 - Scenes are part of `strumline` now: `strumline song.mp3 visual=ring scene=lake`, at 60 frames a second, with `size=`, `x=` and `y=` for the figure. They no longer need Python, and are about twice as fast.

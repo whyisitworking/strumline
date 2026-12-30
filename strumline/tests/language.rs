@@ -209,6 +209,15 @@ fn mistakes_are_explained_before_anything_is_drawn() {
         (&["song.mp3", "scene=lake", "size=5"], "size=5 cannot be used. Write a number from 0.1 to 4, for example size=1.2".into()),
         (&["song.mp3", "scene=lake", "x=2"], "x=2 cannot be used. Write a number from 0 to 1, for example x=0.5".into()),
         (&["song.mp3", "scene=lake", "size=.8"], "size=.8 cannot be read. Write a number from 0.1 to 4, for example size=1.2".into()),
+        (&["song.mp3", "lihgt=1"], "There is no setting called lihgt. Did you mean light?".into()),
+        (&["song.mp3", "light=0.5"], "light needs a scene. For example: strumline \"song.mp3\" scene=lake light=0.5".into()),
+        (&["song.mp3", "haze=0"], "haze needs a scene. For example: strumline \"song.mp3\" scene=lake haze=0".into()),
+        (&["song.mp3", "scene=lake", "light=0.2"], "light=0.2 cannot be used. Write a number from 0.3 to 2, for example light=0.6".into()),
+        (&["song.mp3", "scene=lake", "haze=2.1"], "haze=2.1 cannot be used. Write a number from 0 to 2, for example haze=1.5".into()),
+        (&["song.mp3", "glow=-1"], "glow=-1 cannot be read. Write a number from 0 to 2, for example glow=0.5".into()),
+        (&["song.mp3", "glow="], "glow= cannot be read. Write a number from 0 to 2, for example glow=0.5".into()),
+        // On black it can be used, and then listening is what fails.
+        (&["song.mp3", "glow=0"], ALL_RIGHT.into()),
         (&["fps=24", "song.mp3"], "fps=24 cannot be used. Write fps=60 or fps=30".into()),
         (&["song.mp3", "fps=30"], "fps is for the whole video, so it goes before the song: strumline fps=30 \"song.mp3\"".into()),
         (
@@ -267,6 +276,12 @@ fn numbers_have_one_way_to_be_written() {
     for wrong in ["", ".8", "8.", "+1", "-1", "1e3", "inf", "NaN", "1,2", " 1", "1.2.3", "0.09", "4.1", "１"] {
         assert!(number("size", wrong).is_err(), "{wrong}");
     }
+    for (name, low, high) in [("light", 0.3, 2.0), ("haze", 0.0, 2.0), ("glow", 0.0, 2.0)] {
+        for value in [low, 1.0, high] {
+            assert_eq!(number(name, &value.to_string()).unwrap(), value, "{name}");
+        }
+        assert!(number(name, &(low - 0.1).to_string()).is_err() && number(name, "2.01").is_err(), "{name}");
+    }
     assert_eq!((number("x", "0").unwrap(), number("y", "1").unwrap()), (0.0, 1.0));
     assert_eq!((number("width", "240").unwrap(), number("height", "3840").unwrap()), (240.0, 3840.0));
     for wrong in ["241", "238", "3842", "1080.0"] {
@@ -288,12 +303,14 @@ fn scenes_and_stills_get_their_own_names() {
     // The usual size needs no name, a wide one never replaces it.
     good(&dir, &["width=1080", "height=1920", "song.m4a", "--still", "0:01"]);
     good(&dir, &["width=1920", "height=1080", "song.m4a", "--still", "0:01"]);
-    good(&dir, &["width=250", "height=250", "song.m4a", "visual=fern", "--still", "0:01", "--draft"]);
+    good(&dir, &["width=250", "height=250", "song.m4a", "visual=fern", "glow=1", "--still", "0:01", "--draft"]);
+    good(&dir, &["song.m4a", "visual=fern", "glow=0.50", "--still", "0:01", "--draft"]);
     assert_eq!(
         ending(&dir, ".png"),
         [
             "song-0m01-end-ring-0m02.png",
             "song-fern-250x250-draft-0m01.png",
+            "song-fern-glow0.5-draft-0m01.png",
             "song-ring-0m01.png",
             "song-ring-0m02.500.png",
             "song-ring-1920x1080-0m01.png"
@@ -310,7 +327,19 @@ fn scenes_and_stills_get_their_own_names() {
     std::thread::scope(|scope| {
         for args in [
             &["width=1920", "height=1080", "song.m4a", "scene=lake", "--still", "0:01"][..],
-            &["width=480", "height=270", "song.m4a", "scene=star-chart", "colour=ember", "x=0.30", "size=1.2", "--still", "0:01"],
+            &[
+                "width=480",
+                "height=270",
+                "song.m4a",
+                "scene=star-chart",
+                "colour=ember",
+                "haze=2",
+                "x=0.30",
+                "light=0.5",
+                "size=1.2",
+                "--still",
+                "0:01",
+            ],
             &["song.m4a", "scene=star-chart", "--draft"],
             &["width=480", "height=270", "fps=30", "song.m4a", "scene=star-chart", "size=1"],
         ] {
@@ -320,7 +349,7 @@ fn scenes_and_stills_get_their_own_names() {
     assert_eq!(ending(&dir, ".mp4"), ["song-ring-star-chart-480x270-30fps.mp4", "song-ring-star-chart-draft.mp4"]);
     let all = ending(&dir, ".png");
     assert!(all.contains(&"song-ring-lake-0m01.png".into()), "{all:?}");
-    assert!(all.contains(&"song-ring-ember-star-chart-size1.2-x0.3-480x270-0m01.png".into()), "{all:?}");
+    assert!(all.contains(&"song-ring-ember-star-chart-size1.2-x0.3-light0.5-haze2-480x270-0m01.png".into()), "{all:?}");
     assert_eq!((size("song-ring-0m01.png"), size("song-ring-lake-0m01.png")), ((1080, 1920), (1920, 1080)));
 }
 
@@ -431,7 +460,7 @@ fn new_settings_are_checked_before_anything_is_drawn() {
     for (args, says) in [
         (
             &["song.mp3", "zzzz=1"][..],
-            "There is no setting called zzzz. There are visual, colour, scene, size, x, y, join, part, strums, fps, width, height, hdr, out.".to_owned(),
+            "There is no setting called zzzz. There are visual, colour, scene, size, x, y, light, haze, glow, join, part, strums, fps, width, height, hdr, out.".to_owned(),
         ),
         (&["join=4", "song.mp3"], alone.into()),
         (&["song.mp3", "join=4"], alone.into()),

@@ -12,14 +12,14 @@ use strumline::draw::Scene;
 use strumline::figure::FEWEST;
 use strumline::film::Film;
 use strumline::flicker::Flicker;
-use strumline::language::{Colour, Group, Item, arrange, colour, command, item, number, part_value};
+use strumline::language::{Colour, Group, Item, NUMBERS, arrange, colour, command, item, number, part_value};
 use strumline::loudness;
 use strumline::parts::{self, Parts};
 use strumline::pick;
 use strumline::playlist::{Playlist, disagreement};
 use strumline::show::{InScene, OnBlack};
 use strumline::spectrum::RATE;
-use strumline::stage::{Actor, Stage};
+use strumline::stage::{Actor, Place, Stage};
 use strumline::timeline::{Piece, Song, Timeline};
 use strumline::timing::{Timing, beside, fingerprint, listen};
 use strumline::video::{SOUND_RATE, Size, catch_stop, draw_pictures, stopped};
@@ -185,7 +185,7 @@ fn plain(all: &Group, songs: &[(PathBuf, Group)], folder: &Path, normal: bool) -
         let one = |(name, value): (&String, &String)| {
             let value = match name.as_str() {
                 "strums" | "out" if !value.is_empty() => real(Path::new(value)).display().to_string(),
-                "size" | "x" | "y" | "join" | "width" | "height" => number(name, value).map_or(value.clone(), |n| n.to_string()),
+                name if NUMBERS.contains(&name) => number(name, value).map_or(value.clone(), |n| n.to_string()),
                 "colour" if value.starts_with('#') => value.to_lowercase(),
                 _ => value.clone(),
             };
@@ -202,6 +202,9 @@ fn plain(all: &Group, songs: &[(PathBuf, Group)], folder: &Path, normal: bool) -
         let values = [
             ("scene", "none"),
             ("size", "1"),
+            ("light", "1"),
+            ("haze", "1"),
+            ("glow", "1"),
             ("join", "4"),
             ("part", "0:00-end"),
             ("strums", ""),
@@ -294,10 +297,7 @@ fn table(asked: &Asked, plan: &Plan) {
         if let Some(place) = wish.place {
             settings.push(format!("scene={}", place.name()));
         }
-        let spot = &wish.spot;
-        settings.extend(Some(spot.size).filter(|size| *size != 1.0).map(|size| format!("size={size}")));
-        settings.extend(spot.x.map(|x| format!("x={x}")));
-        settings.extend(spot.y.map(|y| format!("y={y}")));
+        settings.extend(wish.numbers().map(|(name, value)| format!("{name}={value}")));
         if i > 0 && wish.join != 4.0 {
             settings.push(format!("join={}", wish.join));
         }
@@ -332,6 +332,9 @@ fn table(asked: &Asked, plan: &Plan) {
             "Songs {later} and {} have colours that are alike. Write another colour= for one of them if you want them to differ.",
             later + 1
         );
+    }
+    if asked.songs.iter().any(|wish| wish.place == Some(Place::StarChart) && wish.spot.haze != 1.0) {
+        println!("haze does nothing in the star chart, which has none.");
     }
     println!();
 }
@@ -377,6 +380,9 @@ struct SongRecipe<'a> {
     size: f64,
     x: Option<f64>,
     y: Option<f64>,
+    light: f64,
+    haze: f64,
+    glow: f64,
     /// The first picture of the piece, in the song's own time.
     first: i64,
     /// The change into the song, where the piece has some of it: its frames to each side.
@@ -409,6 +415,9 @@ fn keys(asked: &Asked, plan: &Plan, pieces: &[Piece]) -> Result<Vec<String>> {
                 size: wish.spot.size,
                 x: wish.spot.x,
                 y: wish.spot.y,
+                light: wish.spot.light,
+                haze: wish.spot.haze,
+                glow: wish.glow,
                 first,
                 rise: shows(0, slot.before).then_some(slot.before),
                 fall: shows(slot.frames, slot.after).then_some((slot.frames, slot.after)),
@@ -543,7 +552,7 @@ fn figure(asked: &Asked, plan: &Plan, song: usize) -> Result<Box<dyn Scene>> {
     let mut timing = plan.timings[song].clone();
     (timing.punch, timing.pitches) = loudness::hear(&decode(&wish.song, RATE, 1, &wish.part)?);
     let visual = Visual::read(&plan.visuals[song])?.expect("a figure was picked");
-    draw(visual, colour(&plan.colours[song])?.look(), &timing, page(wish, asked.size))
+    draw(visual, colour(&plan.colours[song])?.look(), &timing, page(wish, asked.size), wish.glow)
 }
 
 /// Draws the pieces that are not there yet, in order.
