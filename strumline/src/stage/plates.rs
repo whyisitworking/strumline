@@ -5,7 +5,7 @@ use super::gpu::{Gpu, Texture};
 use super::layout::{HEIGHT, WIDTH, Window};
 use super::survey::{Colours, PATCHES, percentile};
 use crate::audio::start;
-use crate::video::Size;
+use crate::video::{Size, Undrawn};
 use anyhow::{Context, Result, ensure};
 use bytemuck::{Pod, Zeroable};
 use serde::Deserialize;
@@ -123,7 +123,7 @@ impl Plates {
             }
             let scales = std::array::from_fn(|i| pictures.get(i).map_or(0.0, |p| p.1));
             let numbers = Unpack { part, scales, kind };
-            gpu.work(|frame| frame.run(&tools.unpack, &numbers, &[&raw[0], &raw[1], &raw[2], &raw[3]], output))
+            gpu.work(|frame| frame.run(&tools.unpack, &numbers, &[&raw[0], &raw[1], &raw[2], &raw[3]], output)).context(Undrawn)
         };
 
         let maps_of = [files.mask, files.sky, files.depth].map(|file| read_png(file, width, height).map(|pixels| (pixels, 1.0)));

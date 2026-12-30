@@ -170,7 +170,8 @@ impl Gpu {
     ///
     /// wgpu does not say when the graphics chip gives up on work, for example for want of memory. Then an older picture would be
     /// read. So `last` also leaves a number behind the bytes that was never there before. All steps are one pass, because the chip
-    /// does a pass as a whole or not at all, and the number is brought in together with the pictures that the steps read.
+    /// does a pass as a whole or not at all. The number is brought in after the pictures that the steps read, almost always with
+    /// the same upload.
     fn finish(
         &self,
         frame: &mut Frame,

@@ -16,6 +16,7 @@ Things that work well enough for now and should be fixed later. Saving videos co
 | 7 | A maximized preview is a little soft | No | 30 December 2026 |
 | 8 | HDR has no tests, and its flicker is measured as on an ordinary screen | Yes, HDR | 30 December 2026 |
 | 9 | Strums are counted for `one-line` before close ones are joined | Yes, the video can stop | 30 December 2026 |
+| 11 | A real lack of graphics memory was never tried | Only when it happens | 31 December 2026 |
 
 ### 2. Scenes are heavy at the full size of a laptop screen
 - **Where:** `strumline/src/stage/`.
@@ -57,6 +58,11 @@ Things that work well enough for now and should be fixed later. Saving videos co
 - **Where:** `visuals` in `strumline/src/pick.rs` and `plan` in `strumline/src/several.rs` count all strums. `OneLine::from_timing` in `strumline/src/one_line.rs` first joins those less than 0.03 s apart, and counts then.
 - **Matters when:** a song in a playlist has just over 81 strums and some are very close. It passes the check, or `one-line` is picked for it, and the run stops only when that song is drawn.
 - **Fix:** count the joined strums in all three places.
+
+### 11. A real lack of graphics memory was never tried
+- **Where:** `finish` in `strumline/src/stage/gpu.rs`, and `write` in `strumline/src/video.rs`.
+- **Why it matters:** the run should end with a clear message and keep its finished pieces. The tests use an error made on purpose and a texture that is too large. The stamp was tried once by hand with a wrong number, and has no test of its own.
+- **Fix:** try 3840 x 3840 in HDR with two scenes on a Mac with 8 GB, and look at the message.
 
 ## Fixed
 
