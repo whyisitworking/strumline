@@ -1,8 +1,11 @@
 mod common;
 use common::{approved, folder};
 use skia_safe::{Canvas, Color, Color4f, Paint, Rect};
+use std::time::{Duration, Instant};
 use strumline::draw::Scene;
 use strumline::film::Film;
+use strumline::painter::Painter;
+use strumline::preview::{fitting, window};
 use strumline::stage::gpu::Gpu;
 use strumline::stage::layout::{Page, Wish};
 use strumline::stage::survey::{Survey, gain};
@@ -331,6 +334,64 @@ fn a_size_that_is_too_large_is_explained() {
     let square = size(3840, 3840);
     let stage = Stage::new(Place::Hall, figure(), 1.0, square, Wish { size: 4.0, x: None, y: None }).unwrap();
     assert_eq!(stage.picture(0.5, square).len(), 3840 * 3840 * 4);
+}
+
+#[test]
+fn a_scene_fits_every_window() {
+    if gpu().is_none() {
+        return;
+    }
+    // Scenes made of pictures and scenes that are drawn take turns.
+    let shapes = [(1920, 1080), (1080, 1920), (3840, 240), (1080, 1080), (240, 3840), (1366, 768)];
+    for (number, (width, height)) in shapes.into_iter().enumerate() {
+        let (place, video) = ([Place::Lake, Place::RainWindow][number % 2], size(width, height));
+        let figure = Box::new(Block { place: Rect::from_ltrb(100.0, 200.0, 440.0, 700.0), until: 1e9 });
+        let stage = Stage::new(place, figure, 1.0, video, Wish::default()).unwrap();
+        for points in [window(video), (3000, 3000), (333, 517), (200, 100), (41, 7), (3, 90), (1, 1), (0, 0)] {
+            let small = fitting(points, video);
+            let picture = stage.picture(0.5, small);
+            assert_eq!(picture.len(), (small.width * small.height * 4) as usize, "{} in {points:?}", place.name());
+        }
+    }
+}
+
+#[test]
+fn a_scene_can_be_left_at_any_moment() {
+    if gpu().is_none() {
+        return;
+    }
+    let figure = Box::new(Block { place: Rect::from_ltrb(100.0, 200.0, 440.0, 700.0), until: 1e9 });
+    let stage = stage(Place::Lake, figure, 60.0);
+    let wait_for = |painter: &Painter, t: f64, size: Size| {
+        let start = Instant::now();
+        let picture = loop {
+            if let Some(picture) = painter.show(t) {
+                break picture;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "the picture at {t} s did not come");
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        assert_eq!((picture.number, picture.size), ((t * 60.0) as usize, size));
+        // Drawn between others, at another size, it is still the picture of its moment.
+        let alone = stage.picture(t, size);
+        assert!(picture.pixels.iter().zip(alone.chunks_exact(4)).all(|(a, b)| a.to_le_bytes() == b), "{t} s");
+    };
+    let small = fitting((300, 200), APPROVED);
+    let left = Painter::run(&stage, 60.0, APPROVED, |painter| {
+        wait_for(painter, 0.0, APPROVED);
+        for jump in 0..30 {
+            painter.jumped((jump * 7 % 50) as f64);
+        }
+        painter.jumped(33.0);
+        wait_for(painter, 33.0, APPROVED);
+        painter.resized(small, 40.0);
+        wait_for(painter, 40.0, small);
+        painter.resized(APPROVED, 20.0);
+        // The graphics chip is at work now.
+        std::thread::sleep(Duration::from_millis(5));
+        Instant::now()
+    });
+    assert!(left.elapsed() < Duration::from_secs(10), "it took {:?} to stop", left.elapsed());
 }
 
 #[test]

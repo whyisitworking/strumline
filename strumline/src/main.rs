@@ -221,7 +221,6 @@ fn understand(cli: &Cli) -> Result<Wish> {
         }
     }
     let (size, shape) = shape(&settings, place.is_some(), cli.draft)?;
-    ensure!(place.is_none() || !cli.preview, "Scenes cannot be played in a window yet. Leave out --preview.");
     label += &shape;
     Ok(Wish { song, visual, look, place, spot, size, label })
 }
@@ -327,10 +326,6 @@ fn main() -> Result<()> {
         Visual::Circles => Box::new(Circles::from_timing(&timing, look).on(page)),
         Visual::Ring => Box::new(Ring::from_timing(&timing, look).on(page)),
     };
-    if cli.preview {
-        let title = format!("{} - {}", song.file_stem().unwrap_or_default().display(), visual.name());
-        return play(&*scene, timing.end, size, &title, |rate| sound(&song, &part, rate));
-    }
     let film: Box<dyn Film> = match place {
         Some(place) => {
             println!("Preparing the scene");
@@ -338,6 +333,10 @@ fn main() -> Result<()> {
         }
         None => Box::new(scene),
     };
+    if cli.preview {
+        let title = format!("{} - {}", song.file_stem().unwrap_or_default().display(), visual.name());
+        return play(&*film, timing.end, size, &title, |rate| sound(&song, &part, rate));
+    }
     let name = |ending: &str| beside(&song, &part, cli.hearing.strums_from.as_deref(), &format!("{label}{ending}"));
     if !moments.is_empty() {
         for (t, moment) in moments {

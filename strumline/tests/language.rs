@@ -223,7 +223,6 @@ fn mistakes_are_explained_before_anything_is_drawn() {
             "width=200 cannot be used. Write an even number from 240 to 3840, for example width=1920".into(),
         ),
         (&["height=1080", "song.mp3"], "width and height go together. For example: width=1920 height=1080".into()),
-        (&["song.mp3", "scene=lake", "--preview"], "Scenes cannot be played in a window yet. Leave out --preview.".into()),
         (&["fps=60", "song.mp3", "--draft"], "--draft is always 30 pictures a second. Leave out fps=60 or --draft.".into()),
         (&["song.mp3", "two.mp3"], "Playlists are not ready yet. Give one song.".into()),
         (&["song.mp3", "--visual", "ring", "colour=ember"], with("\"song.mp3\" visual=ring colour=ember")),
@@ -243,6 +242,16 @@ fn mistakes_are_explained_before_anything_is_drawn() {
     let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|f| f.unwrap().file_name()).collect();
     left.sort();
     assert_eq!(left.len(), 7, "{left:?}");
+}
+
+#[test]
+fn a_scene_can_be_played_in_a_window() {
+    let dir = folder("scene-preview");
+    // Not sound, so no window opens. It gets as far as a video does, which is listening to the song.
+    std::fs::write(dir.join("song.mp3"), "not sound").unwrap();
+    let video = tool(&dir, &["song.mp3", "scene=lake"]);
+    assert!(!video.0);
+    assert_eq!(tool(&dir, &["song.mp3", "scene=lake", "--preview"]), video);
 }
 
 #[test]

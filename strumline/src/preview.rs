@@ -1,5 +1,5 @@
-//! Plays a scene with its song in a window.
-use crate::draw::Scene;
+//! Plays a film with its song in a window.
+use crate::film::Film;
 use crate::painter::{Painter, Picture};
 use crate::transport::Transport;
 use crate::video::Size;
@@ -141,7 +141,7 @@ pub fn window(video: Size) -> (usize, usize) {
 }
 
 /// Plays until the window is closed. `sound_at` gives the song in stereo at a number of samples a second.
-pub fn play(scene: &dyn Scene, end: f64, size: Size, title: &str, sound_at: impl Fn(u32) -> Result<Vec<f32>>) -> Result<()> {
+pub fn play(film: &(impl Film + ?Sized), end: f64, size: Size, title: &str, sound_at: impl Fn(u32) -> Result<Vec<f32>>) -> Result<()> {
     let sound_at = |rate: u32| -> Result<Vec<f32>> {
         let mut sound = sound_at(rate)?;
         sound.resize((end * rate as f64).round() as usize * 2, 0.0);
@@ -162,7 +162,7 @@ pub fn play(scene: &dyn Scene, end: f64, size: Size, title: &str, sound_at: impl
     window.update_with_buffer(&vec![0; wide * high], wide, high).map_err(bad)?;
     let mut points = window.get_size();
 
-    Painter::run(scene, end, fitting(points, size), |painter| {
+    Painter::run(film, end, fitting(points, size), |painter| {
         let mut speaker = Speaker::open(&player, &sound_at)?;
         while window.is_open() {
             if speaker.changed.try_recv().is_ok() {
