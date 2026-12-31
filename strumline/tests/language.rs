@@ -461,7 +461,7 @@ fn new_settings_are_checked_before_anything_is_drawn() {
     for (args, says) in [
         (
             &["song.mp3", "zzzz=1"][..],
-            "There is no setting called zzzz. There are visual, colour, scene, size, x, y, light, haze, glow, join, part, strums, fps, width, height, hdr, out.".to_owned(),
+            "There is no setting called zzzz. There are visual, colour, scene, size, x, y, light, haze, glow, join, part, strums, title, filename, fps, width, height, hdr, out.".to_owned(),
         ),
         (&["join=4", "song.mp3"], alone.into()),
         (&["song.mp3", "join=4"], alone.into()),

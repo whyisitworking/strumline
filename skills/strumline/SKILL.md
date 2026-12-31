@@ -59,6 +59,8 @@ strumline hdr=on fps=30 "Song.mp3" visual=ring scene=lake part=0:40-1:20 --draft
 | `haze=1.5` | How much mist, in a scene: 0 is clear air, 1 normal, 2 the most. Nothing in the star chart |
 | `glow=0.5` | How much the figure brightens on a strum: 0 is a steady light, 1 normal, 1.5 the most. Also on black. In the lake, forest, hall and desert, high values darken quiet moments instead of brightening loud ones |
 | `strums=guitar.wav` | Find the strums in a separate track of the same song |
+| `title="Porch Light"` | Shown for about 7 seconds as the song starts, exactly as written. Latin letters only, with accents |
+| `filename=on` | Shows the name of the file, without its ending, where there is no `title`. Normally `off`. Before the first song it is for all songs |
 
 | Option | Meaning |
 |---|---|

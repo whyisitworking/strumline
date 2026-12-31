@@ -231,7 +231,7 @@ impl Random {
     }
 
     fn group(&mut self) -> Group {
-        let names = ["visual", "colour", "title", "join", "size", "light", "haze", "glow", "a"];
+        let names = ["visual", "colour", "title", "filename", "join", "size", "light", "haze", "glow", "a"];
         (0..self.below(4)).map(|_| (self.of(&names).to_string(), self.text())).collect()
     }
 }

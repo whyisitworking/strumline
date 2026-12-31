@@ -152,7 +152,8 @@ fn names<'a>(groups: impl IntoIterator<Item = &'a Group>) -> Vec<&'a str> {
     known.chain(used.iter().copied().filter(|name| !SETTINGS.contains(name))).collect()
 }
 
-fn broken(text: &str) -> bool {
+/// Whether a text is on more than one line.
+pub fn broken(text: &str) -> bool {
     text.contains(['\n', '\r'])
 }
 
@@ -165,7 +166,8 @@ fn needs_quotes(text: &str) -> bool {
     text.is_empty() || text.contains([' ', '\t']) || text.starts_with('"')
 }
 
-fn setting(name: &str, value: &str) -> String {
+/// A setting as it is written in the file.
+pub fn setting(name: &str, value: &str) -> String {
     if needs_quotes(value) { format!("{name}={}", quoted(value)) } else { format!("{name}={value}") }
 }
 

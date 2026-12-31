@@ -9,9 +9,9 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 /// Every setting there is, in the order they are written in.
-pub const SETTINGS: [&str; 17] = [
-    "visual", "colour", "scene", "size", "x", "y", "light", "haze", "glow", "join", "part", "strums", "fps", "width", "height", "hdr",
-    "out",
+pub const SETTINGS: [&str; 19] = [
+    "visual", "colour", "scene", "size", "x", "y", "light", "haze", "glow", "join", "part", "strums", "title", "filename", "fps", "width",
+    "height", "hdr", "out",
 ];
 /// Those that describe the whole video, and so stand before the first song.
 pub const WHOLE: [&str; 5] = ["fps", "width", "height", "hdr", "out"];
@@ -110,12 +110,12 @@ pub fn fps(value: &str) -> Result<u32> {
     }
 }
 
-/// A value of the setting `hdr`.
-pub fn hdr(value: &str) -> Result<bool> {
+/// A value of the settings `hdr` and `filename`.
+pub fn switch(name: &str, value: &str) -> Result<bool> {
     match value {
         "on" => Ok(true),
         "off" => Ok(false),
-        _ => bail!("hdr={value} cannot be used. Write hdr=on or hdr=off"),
+        _ => bail!("{name}={value} cannot be used. Write {name}=on or {name}=off"),
     }
 }
 

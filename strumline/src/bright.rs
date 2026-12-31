@@ -119,6 +119,19 @@ fn lifted(light: [f32; 3]) -> [f32; 3] {
     light.map(|v| v * new / most)
 }
 
+/// The colour, with values as on the screen, that becomes this one once its light is lifted.
+pub fn unlifted(colour: [f32; 3]) -> [f32; 3] {
+    let most = colour.iter().fold(0.0, |a: f32, b| a.max(*b));
+    let goal = most.powf(2.2);
+    // More light always becomes more light, so halving finds it.
+    let (mut low, mut high) = (0.0, goal);
+    for _ in 0..24 {
+        let middle = (low + high) / 2.0;
+        *if lifted([middle; 3])[0] > goal { &mut high } else { &mut low } = middle;
+    }
+    colour.map(|v| if most > 0.0 { v * low.powf(1.0 / 2.2) / most } else { 0.0 })
+}
+
 /// The curve of SMPTE ST 2084. 1 is 10,000 candelas a square metre.
 fn pq(v: f32) -> f32 {
     let v = (v as f64).powf(2610.0 / 16384.0);

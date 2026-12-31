@@ -146,6 +146,17 @@ Then run `strumline "Night songs.playlist" --force`, where `--force` replaces th
 
 Add `--check` to see the times, figures and colours without drawing. Finished pieces are kept in a folder ending in `.parts`, which you can delete at any time.
 
+## Titles
+
+```bash
+strumline song.mp3 visual=ring scene=lake title="Porch Light"
+strumline filename=on scene=lake "Song A.wav" "Song B.wav" title="Another name"
+```
+
+`title=` shows a line of text as the song starts, exactly as you write it. With `filename=on`, each song without a title shows the name of its file, without the ending. The title fades in when the change into the song is over, or after a second in the first song, and is gone about 7 seconds later. It stands small at the bottom left, in the palest colour of the song's palette, or a soft white where the figure keeps its own colours.
+
+A long title goes on to a second line. Titles are in Latin letters, with accents. If a title has other letters, strumline says which before it draws anything.
+
 ## Settings
 
 Settings describe the video, and are written `name=value`. With one song, those in the first table stand after it.
@@ -162,6 +173,8 @@ Settings describe the video, and are written `name=value`. With one song, those 
 | `glow=0.5` | How much the figure brightens on each strum, from 0 for a steady light to 1.5. 1 is normal. It moves the same. In the lake, forest, hall and desert, a high value makes the quiet moments darker instead of the loud ones brighter |
 | `part=0:20-0:50` | Use only this part of the song. `part=0:20-end` goes to its end |
 | `strums=guitar.wav` | Find the strums in a separate track of the same song |
+| `title="Porch Light"` | A [title](#titles) as the song starts. `title=` is the same as no title |
+| `filename=on` | Show the name of the file where there is no title. Normally `off`, which also hides the name of one song when `filename=on` stands before the first |
 | `join=6` | With several songs, the seconds of change into this song, from 1 to 20. Normally 4, or 14.5 where the scene changes. In one scene or on black, half of it is before the song and half after, and the sound does not overlap. Where the scene changes, both songs are heard for about a tenth of it. A song that is cut with `part=` fades in and out there, and a whole song keeps its own beginning and end |
 
 These are for the whole video, and always stand before the first song:
@@ -223,4 +236,4 @@ Bug reports are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains the code an
 
 ## License
 
-[MIT](LICENSE). It covers the code and the scenes, not your music: to post a video, you need the rights to its song.
+[MIT](LICENSE). It covers the code and the scenes, not your music: to post a video, you need the rights to its song. The titles are set in [Jost](https://github.com/indestructible-type), under the [SIL Open Font License](strumline/fonts/OFL.txt).

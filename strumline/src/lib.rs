@@ -28,6 +28,7 @@ pub mod stage;
 pub mod strums;
 pub mod timeline;
 pub mod timing;
+pub mod title;
 pub mod transport;
 pub mod unfurl;
 pub mod video;

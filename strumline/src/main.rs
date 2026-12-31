@@ -14,17 +14,19 @@ use strumline::fern::Fern;
 use strumline::film::Film;
 use strumline::flicker::LIMIT;
 use strumline::language::{
-    Colour, Group, IN_SCENE, Item, NUMBERS, SETTINGS, WHOLE, arrange, colour, command, fps, hdr, item, normal_join, number, part,
-    part_value, scene, unknown,
+    Colour, Group, IN_SCENE, Item, NUMBERS, SETTINGS, WHOLE, arrange, colour, command, fps, item, normal_join, number, part, part_value,
+    scene, switch, unknown,
 };
 use strumline::look::Look;
 use strumline::loudness;
 use strumline::one_line::OneLine;
+use strumline::playlist::broken;
 use strumline::preview::play;
 use strumline::ring::Ring;
 use strumline::spectrum::RATE;
 use strumline::stage::{Place, Stage, layout};
 use strumline::timing::{Timing, beside, clock, listen};
+use strumline::title::{self, Title, Titled};
 use strumline::unfurl::Unfurl;
 use strumline::video::{DRAFT, FULL, SCENE, SOUND_RATE, Size, save, save_still};
 
@@ -110,6 +112,10 @@ struct Wish {
     glow: f64,
     part: Part,
     strums: Option<PathBuf>,
+    /// Shown as the song starts. Empty for none.
+    title: String,
+    /// Whether the name of the file is shown where there is no title.
+    filename: bool,
     /// Seconds of change into this song.
     join: f64,
 }
@@ -122,6 +128,23 @@ impl Wish {
         let all =
             [("size", unusual(size)), ("x", x), ("y", y), ("light", unusual(light)), ("haze", unusual(haze)), ("glow", unusual(self.glow))];
         all.into_iter().filter_map(|(name, value)| Some((name, value?)))
+    }
+
+    /// The words that are shown as the song starts. Empty for none.
+    fn words(&self) -> String {
+        if self.title.is_empty() && self.filename {
+            return self.song.file_stem().unwrap_or_default().display().to_string();
+        }
+        self.title.clone()
+    }
+
+    /// The title of the song, if it has one and there is time for it. `start` and `end` are as `title::times` takes them, and
+    /// `at` is where in the video the song starts.
+    fn title(&self, look: &Look, size: Size, (start, end): (f64, f64), at: f64) -> Result<Option<Title>> {
+        let words = self.words();
+        let Some((from, until)) = title::times(start, end).filter(|_| !words.is_empty()) else { return Ok(None) };
+        let lines = title::set(&words, title::room(size))?;
+        Ok(Some(Title { lines, colour: look.palest(), from: at + from, until: at + until }))
     }
 }
 
@@ -144,7 +167,8 @@ fn check(name: &str, value: &str) -> Result<()> {
         "colour" => drop(colour(value)?),
         "scene" => drop(scene(value)?),
         "fps" => drop(fps(value)?),
-        "hdr" => drop(hdr(value)?),
+        "hdr" | "filename" => drop(switch(name, value)?),
+        "title" => ensure!(!broken(value), "title has a line break. Write it on one line."),
         _ if NUMBERS.contains(&name) => drop(number(name, value)?),
         "part" => drop(part(value)?),
         // Files are looked for once it is known which settings count.
@@ -262,7 +286,14 @@ fn ask(mut all: Group, mut songs: Vec<(PathBuf, Group)>, cli: &Cli) -> Result<As
 
     let scene = wishes[0].place.is_some();
     let (size, mut shape) = shape(&all, scene, cli.draft)?;
-    let hdr = all.get("hdr").map(|value| hdr(value)).transpose()?.unwrap_or(false);
+    for wish in &wishes {
+        title::set(&wish.words(), title::room(size)).map_err(|missing| {
+            let song = wish.song.display();
+            let what = if wish.title.is_empty() { "name" } else { "title" };
+            anyhow!("The {what} of {song} has letters that cannot be shown: {missing}. Titles are in Latin letters. Write one with title=, such as title=\"Porch Light\"")
+        })?;
+    }
+    let hdr = all.get("hdr").map(|value| switch("hdr", value)).transpose()?.unwrap_or(false);
     if hdr {
         shape += "-hdr";
     }
@@ -354,6 +385,8 @@ fn wish(song: &Path, settings: &Group, place: Option<Place>, join: f64, several:
         glow: settings.get("glow").map(|value| number("glow", value)).transpose()?.unwrap_or(1.0),
         part: settings.get("part").map(|value| part(value)).transpose()?.unwrap_or(cli.hearing.part()),
         strums: strums.or_else(|| cli.hearing.strums_from.clone()),
+        title: settings.get("title").cloned().unwrap_or_default(),
+        filename: settings.get("filename").map(|value| switch("filename", value)).transpose()?.unwrap_or(false),
         join: settings.get("join").map(|value| number("join", value)).transpose()?.unwrap_or(join),
     })
 }
@@ -556,6 +589,7 @@ fn main() -> Result<()> {
         None => Look::default(),
     };
     let label = label(&wish, visual, &shape);
+    let title = wish.title(&look, size, (0.0, timing.end), 0.0)?;
     let scene = draw(visual, look, &timing, page(&wish, size), wish.glow)?;
     let place = wish.place;
     let film: Box<dyn Film> = match place {
@@ -565,7 +599,8 @@ fn main() -> Result<()> {
         }
         None => Box::new(scene),
     };
-    let film = if hdr { Box::new(Bright(film)) } else { film };
+    let film = Box::new(Titled { film, titles: title.into_iter().collect() });
+    let film: Box<dyn Film> = if hdr { Box::new(Bright(film)) } else { film };
     if cli.preview {
         let title = format!("{} - {}", song.file_stem().unwrap_or_default().display(), visual.name());
         return play(&*film, timing.end, size, &title, |rate| sound(song, &part, rate));

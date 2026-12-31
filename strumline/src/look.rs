@@ -37,6 +37,8 @@ type Lab = [f64; 3];
 /// No palette pulls a figure down below this lightness, so that dark codes still give a figure that glows.
 const DARKEST: f64 = 0.6;
 
+const SOFT_WHITE: u32 = 0xf2eee6;
+
 #[derive(Clone)]
 pub struct Look(Kind);
 
@@ -87,6 +89,19 @@ impl Look {
     }
 }
 
+impl Look {
+    /// For words beside the figure: the palest colour of the palette, or a soft white where the figure has its own colours.
+    /// Like a figure, words are never darker than `DARKEST`.
+    pub fn palest(&self) -> Color4f {
+        let stops = match &self.0 {
+            Kind::Turned(_) => return draw::colour(SOFT_WHITE, 0.0),
+            Kind::Palette(stops) => stops,
+        };
+        let [light, a, b] = *stops.iter().max_by(|a, b| a[0].total_cmp(&b[0])).expect("a palette has a colour");
+        on_screen(strongest([light.max(DARKEST), a, b]))
+    }
+}
+
 /// Where a colour lies on the colour wheel, in degrees from 0 to 360, in OKLab.
 pub fn hue(code: u32) -> f64 {
     let [_, a, b] = lab(draw::colour(code, 0.0));
@@ -107,6 +122,11 @@ fn recolour(own: Color4f, stops: &[Lab], place: f64) -> Color4f {
     let strength = (own.r.max(own.g).max(own.b) - own.r.min(own.g).min(own.b)) as f64;
     let light = lightness(own);
     let light = light - strength * (light - goal.max(DARKEST)).max(0.0);
+    on_screen(strongest([light, a, b]))
+}
+
+/// The amounts of light of a colour, as strong as a screen can show it at that lightness.
+fn strongest([light, a, b]: Lab) -> [f64; 3] {
     let with = |strength: f64| linear([light, a * strength, b * strength]);
     let fits = |strength: f64| with(strength).iter().all(|v| (-1e-6..=1.0 + 1e-6).contains(v));
     // A screen cannot show every colour at every lightness: then it gets paler, until it can.
@@ -119,7 +139,12 @@ fn recolour(own: Color4f, stops: &[Lab], place: f64) -> Color4f {
             *if fits(middle) { &mut good } else { &mut bad } = middle;
         }
     }
-    let [r, g, b] = with(good).map(|v| {
+    with(good)
+}
+
+/// The colour with these amounts of light.
+fn on_screen(light: [f64; 3]) -> Color4f {
+    let [r, g, b] = light.map(|v| {
         let v = v.clamp(0.0, 1.0);
         (if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }).clamp(0.0, 1.0) as f32
     });

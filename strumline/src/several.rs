@@ -17,12 +17,13 @@ use strumline::language::{Colour, Group, Item, NUMBERS, arrange, colour, command
 use strumline::loudness;
 use strumline::parts::{self, Parts};
 use strumline::pick;
-use strumline::playlist::{Playlist, disagreement};
+use strumline::playlist::{Playlist, disagreement, setting};
 use strumline::show::{InScenes, OnBlack};
 use strumline::spectrum::RATE;
 use strumline::stage::{Actor, Place, Stage};
 use strumline::timeline::{Piece, Song, Timeline};
 use strumline::timing::{Timing, beside, fingerprint, listen};
+use strumline::title::{Title, Titled, times};
 use strumline::video::{SOUND_RATE, Size, Undrawn, catch_stop, draw_pictures, stopped};
 
 /// Seconds of picture that a figure is looked at before and after its song: 5, or more where its half of a join is longer.
@@ -30,6 +31,12 @@ fn margin(timeline: &Timeline, song: usize) -> f64 {
     let slot = &timeline.slots[song];
     let after = timeline.slots.get(song + 1).map_or(0, |next| next.join - slot.after);
     ((slot.join - slot.before).max(after) as f64 / timeline.fps as f64).max(5.0)
+}
+
+/// The seconds of a song between the changes on its two sides, as `title::times` takes them.
+fn between(timeline: &Timeline, song: usize) -> (f64, f64) {
+    let (slot, fps) = (timeline.slots[song], timeline.fps as f64);
+    (slot.before as f64 / fps, (slot.frames - slot.after) as f64 / fps)
 }
 
 /// Bytes for a second of a 1920 x 1080 scene at 60 pictures a second. Half as many on black.
@@ -213,6 +220,8 @@ fn plain(all: &Group, songs: &[(PathBuf, Group)], folder: &Path, normal: bool) -
             ("glow", "1"),
             ("part", "0:00-end"),
             ("strums", ""),
+            ("title", ""),
+            ("filename", "off"),
             ("out", ""),
             ("fps", "60"),
             ("hdr", "off"),
@@ -324,6 +333,11 @@ fn table(asked: &Asked, plan: &Plan) {
             settings.push(format!("part={}", part_value(&wish.part)));
         }
         settings.extend(wish.strums.as_ref().map(|track| format!("strums={}", name_of(track))));
+        if !wish.title.is_empty() {
+            settings.push(setting("title", &wish.title));
+        } else if wish.filename {
+            settings.push("filename=on".into());
+        }
         let mut colours = plan.colours[i].clone();
         if wish.turn != 0 {
             colours = format!("{colours}, turned {}", wish.turn);
@@ -346,6 +360,12 @@ fn table(asked: &Asked, plan: &Plan) {
     }
     let Size { width, height, fps } = asked.size;
     println!("The video: {width} x {height}, {fps} pictures a second, {} long", minutes(plan.timeline.frames(), fps));
+    for (i, wish) in asked.songs.iter().enumerate() {
+        let (start, end) = between(&plan.timeline, i);
+        if !wish.words().is_empty() && times(start, end).is_none() {
+            println!("{} is too short to show its title. Use a longer part, or a smaller join=", name_of(&wish.song));
+        }
+    }
     for later in pick::alike(&plan.colours, &plan.visuals) {
         println!(
             "Songs {later} and {} have colours that are alike. Write another colour= for one of them if you want them to differ.",
@@ -402,6 +422,8 @@ struct SongRecipe<'a> {
     light: f64,
     haze: f64,
     glow: f64,
+    /// The words of the title, and when they are seen in the song's own time, where the piece has some of that.
+    title: Option<(String, f64, f64)>,
     /// The first picture of the piece, in the song's own time.
     first: i64,
     /// The change into the song, where the piece has some of it: how many of its frames are in the song, and how many
@@ -430,6 +452,13 @@ fn keys(asked: &Asked, plan: &Plan, pieces: &[Piece]) -> Result<Vec<String>> {
             let over = slot.frames - slot.after + next;
             let rise = shows(slot.before, slot.join).then_some((slot.before, slot.join));
             let fall = shows(over, next).then_some((slot.frames, slot.after, next));
+            let (start, end) = between(&plan.timeline, i);
+            // Whether one of the pictures of the piece is at a moment when the title is seen.
+            let titled = |&(from, until): &(f64, f64)| {
+                let second = |frame: i64| frame as f64 / fps as f64;
+                second(first) < until && second(first + piece.frames as i64 - 1) > from
+            };
+            let title = times(start, end).filter(titled).map(|(from, until)| (wish.words(), from, until));
             SongRecipe {
                 song: &timing.song,
                 timing: &timings[i],
@@ -445,6 +474,7 @@ fn keys(asked: &Asked, plan: &Plan, pieces: &[Piece]) -> Result<Vec<String>> {
                 light: wish.spot.light,
                 haze: wish.spot.haze,
                 glow: wish.glow,
+                title: title.filter(|(words, ..)| !words.is_empty()),
                 first,
                 rise,
                 fall,
@@ -638,7 +668,13 @@ fn draw_missing(asked: &Asked, plan: &Plan, parts: &Parts, missing: &[(&Piece, &
             let of = |there: Place| actors.iter().filter(|(i, _)| place(i) == Some(there)).map(|(&i, actor)| (i, actor)).collect();
             Box::new(InScenes { timeline, scenes: stages.iter().map(|(there, stage)| (stage, of(*there))).collect() })
         };
-        let film = if asked.hdr { Box::new(Bright(film)) } else { film };
+        let title = |&i: &usize| {
+            let (look, at) = (colour(&plan.colours[i])?.look(), timeline.slots[i].start as f64 / size.fps as f64);
+            asked.songs[i].title(&look, size, between(timeline, i), at)
+        };
+        let titles = piece.songs.iter().map(title).collect::<Result<Vec<Option<Title>>>>()?;
+        let film = Box::new(Titled { film, titles: titles.into_iter().flatten().collect() });
+        let film: Box<dyn Film + '_> = if asked.hdr { Box::new(Bright(film)) } else { film };
         parts.make(key, |out| {
             let flicker =
                 draw_pictures(&*film, piece.first..piece.first + piece.frames, size, out, |done, _| show_drawn(before + done, all))?;
