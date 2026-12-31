@@ -4,7 +4,7 @@ use crate::draw::{SHORT, Scene};
 use crate::film::Film;
 use crate::flicker::{Flicker, Watch, squares};
 use anyhow::{Context, Result, bail};
-use skia_safe::{AlphaType, ColorType, ImageInfo, surfaces};
+use skia_safe::{AlphaType, Canvas, ColorType, ImageInfo, Region, surfaces};
 use std::fs::{File, TryLockError};
 use std::io::{Error, Write};
 use std::ops::Range;
@@ -29,12 +29,37 @@ pub const SOUND_RATE: u32 = 48_000;
 
 /// One picture, in the size of the page that the figure is on or any other of that shape. It comes as rows of blue, green, red and an unused byte.
 pub fn picture(scene: &(impl Scene + ?Sized), t: f64, size: Size) -> Vec<u8> {
+    picture_in(scene, t, size, Stand::on_page(size), None)
+}
+
+/// Where a figure stands in its picture: how many pixels a unit takes, and where the units start.
+#[derive(Clone, Copy, Debug)]
+pub struct Stand {
+    pub scale: f32,
+    pub start: [f32; 2],
+}
+
+impl Stand {
+    /// The picture is the page.
+    pub fn on_page(size: Size) -> Stand {
+        Stand { scale: size.width.min(size.height) as f32 / SHORT as f32, start: [0.0; 2] }
+    }
+
+    pub fn enter(&self, canvas: &Canvas) {
+        canvas.translate((self.start[0], self.start[1])).scale((self.scale, self.scale));
+    }
+}
+
+/// The same with the figure anywhere. Only the pixels of `region` are drawn if it is given, and the others stay black.
+pub fn picture_in(scene: &(impl Scene + ?Sized), t: f64, size: Size, stand: Stand, region: Option<&Region>) -> Vec<u8> {
     let row = size.width as usize * 4;
     let mut pixels = vec![0; row * size.height as usize];
     let info = ImageInfo::new((size.width, size.height), ColorType::BGRA8888, AlphaType::Premul, None);
     let mut surface = surfaces::wrap_pixels(&info, &mut pixels, row, None).expect("the buffer has the right size");
-    let scale = size.width.min(size.height) as f32 / SHORT as f32;
-    surface.canvas().scale((scale, scale));
+    if let Some(region) = region {
+        surface.canvas().clip_region(region, None);
+    }
+    stand.enter(surface.canvas());
     scene.draw(surface.canvas(), t);
     drop(surface);
     pixels

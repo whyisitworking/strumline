@@ -1,8 +1,8 @@
 //! HDR: pictures with light brighter than white. Values are as on the screen, where 1 is the white of an ordinary video
 //! and more is brighter. They are 16-bit floats, in rows of red, green, blue and an unused one.
-use crate::draw::{SHORT, Scene, faintly};
+use crate::draw::{Scene, faintly};
 use crate::film::{Film, Shot};
-use crate::video::Size;
+use crate::video::{Size, Stand};
 use anyhow::Result;
 use skia_safe::{AlphaType, ColorType, ImageInfo, surfaces};
 use std::sync::LazyLock;
@@ -72,14 +72,18 @@ pub fn half(value: f32) -> u16 {
 
 /// A figure with all its light.
 pub fn light(scene: &(impl Scene + ?Sized), t: f64, size: Size) -> Vec<u16> {
+    light_in(scene, t, size, Stand::on_page(size))
+}
+
+/// The same with the figure anywhere.
+pub fn light_in(scene: &(impl Scene + ?Sized), t: f64, size: Size, stand: Stand) -> Vec<u16> {
     static BACK: LazyLock<Vec<u16>> = LazyLock::new(|| VALUES.iter().map(|v| half(v * ROOM)).collect());
     let row = size.width as usize * 8;
     let mut pixels = vec![0u16; size.width as usize * 4 * size.height as usize];
     let info = ImageInfo::new((size.width, size.height), ColorType::RGBAF16, AlphaType::Premul, None);
     let mut surface =
         surfaces::wrap_pixels(&info, bytemuck::cast_slice_mut(&mut pixels), row, None).expect("the buffer has the right size");
-    let scale = size.width.min(size.height) as f32 / SHORT as f32;
-    surface.canvas().scale((scale, scale));
+    stand.enter(surface.canvas());
     faintly(1.0 / ROOM as f64, || scene.draw(surface.canvas(), t));
     drop(surface);
     pixels.iter_mut().for_each(|v| *v = BACK[*v as usize]);

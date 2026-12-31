@@ -1,14 +1,16 @@
 mod common;
-use common::{Block, approved, average, difference, folder, gpu};
+use common::{Block, FIGURES, approved, approved_on, average, difference, folder, gpu, names};
 use skia_safe::{Canvas, Color, Color4f, Paint, Rect};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
-use strumline::draw::Scene;
+use strumline::bright::ordinary;
+use strumline::draw::{self, Scene};
 use strumline::film::Film;
 use strumline::painter::Painter;
 use strumline::preview::{fitting, window};
 use strumline::stage::gpu::Out;
-use strumline::stage::layout::{Page, Wish};
+use strumline::stage::kept::survey_in;
+use strumline::stage::layout::{Page, Sheet, Wish};
 use strumline::stage::survey::{Survey, gain};
 use strumline::stage::{Actor, Place, Role, Stage};
 use strumline::video::Size;
@@ -199,7 +201,8 @@ fn write_png(file: &std::path::Path, pixels: impl Iterator<Item = f64>) {
     encoder.write_header().unwrap().write_image_data(&pixels.map(|v| v.round() as u8).collect::<Vec<_>>()).unwrap();
 }
 
-/// Compares two moments with pictures of the approved look, made by the program that drew the scenes before this one.
+/// Compares two moments with pictures of the approved look, made by the program that drew the scenes before this one. Those of the
+/// lake, the forest and the rain window are from 31 December 2026, when figures in wide scenes began to go on beyond their page.
 /// With SHOW=1 it always saves the pictures it compares.
 fn like_reference(place: Place, figure: &str, name: &str, most: f64) {
     if gpu().is_none() {
@@ -214,7 +217,7 @@ fn like_reference(place: Place, figure: &str, name: &str, most: f64) {
             &own
         }
     };
-    let lit = Lit::new(stage, approved(figure), END);
+    let lit = Lit::new(stage, approved_on(figure, page_of(place)), END);
     let mut worst = (0.0f64, 0.0f64);
     for t in [45, 110] {
         let ours = half(&lit.picture(t as f64, APPROVED).unwrap());
@@ -242,6 +245,111 @@ fn like_reference(place: Place, figure: &str, name: &str, most: f64) {
 #[test]
 fn the_hall_looks_as_approved() {
     like_reference(Place::Hall, "unfurl", "hall", 1.5);
+}
+
+/// What the figure of a scene is drawn on, in a frame of the approved size.
+fn page_of(place: Place) -> draw::Page {
+    place.page(APPROVED).unwrap()
+}
+
+/// How much light a stripe of the figure adds at some places of the frame, in fractions of the frame.
+fn added<const N: usize>(place: Place, stripe: Block, wish: Wish, size: Size, at: [[f64; 2]; N]) -> [f64; N] {
+    let with = |block: Block| Stage::new(place, Box::new(block), 1.0, size, wish).unwrap().without_grain().picture(0.0, size).unwrap();
+    let (lit, dark) = (with(stripe), with(Block::new(0.0, 0.0, 0.0, 0.0)));
+    at.map(|[x, y]| {
+        let i = ((y * size.height as f64) as usize * size.width as usize + (x * size.width as f64) as usize) * 4;
+        (0..3).map(|c| lit[i + c] as f64 - dark[i + c] as f64).sum::<f64>() / 3.0
+    })
+}
+
+#[test]
+fn a_wide_scene_shows_the_figure_beyond_its_page() {
+    if gpu().is_none() {
+        return;
+    }
+    // A line through the middle of the figure, far longer than its page is wide.
+    let stripe = || Block::new(-3000.0, 420.0, 3000.0, 440.0);
+    let y = 548.0 / 1080.0;
+    // The page of the star chart is from 0.29 to 0.71 of the frame.
+    let across = [[0.5, y], [0.75, y], [0.9, y], [0.995, y], [0.5, 0.3]];
+    let [middle, beside, far, edge, above] = added(Place::StarChart, stripe(), Wish::default(), APPROVED, across);
+    assert!(middle > 150.0 && beside > 150.0, "{middle} {beside}");
+    assert!(far < beside && far > edge + 10.0, "it fades: {beside} {far} {edge}");
+    assert!((edge - above).abs() < 30.0, "it is gone at the side: {edge}, and {above} where it never was");
+
+    // Moved and made smaller, all of it moves and gets smaller. Its middle is now at 0.3 and 0.5.
+    let wish = Wish { size: 0.5, x: Some(0.3), y: Some(0.5), ..Wish::default() };
+    let [middle, beside, gone] = added(Place::StarChart, stripe(), wish, APPROVED, [[0.3, 0.5], [0.42, 0.5], [0.6, 0.5]]);
+    assert!(middle > 150.0 && beside > 150.0 && gone < 60.0, "{middle} {beside} {gone}");
+
+    // In 4K it is the same.
+    let large = size(3840, 2160);
+    let again = added(Place::StarChart, stripe(), Wish::default(), large, across);
+    assert!((again[0] - 255.0).abs() < 105.0 && (again[2] - far).abs() < 6.0 && (again[3] - edge).abs() < 6.0, "{again:?}");
+}
+
+#[test]
+fn a_low_frame_without_the_figure_is_still_lit() {
+    if gpu().is_none() {
+        return;
+    }
+    // The figure is above this frame, and lights the lake all the same.
+    let low = size(3840, 480);
+    let lit = |height: f32| {
+        let block = Block::new(100.0, 430.0 - height, 440.0, 430.0 + height);
+        let wish = Wish { size: 0.3, ..Wish::default() };
+        average(&Stage::new(Place::Lake, Box::new(block), 1.0, low, wish).unwrap().without_grain().picture(0.0, low).unwrap())
+    };
+    let (dark, bright) = (lit(0.0), lit(100.0));
+    assert!(bright > dark + 5.0, "{dark} {bright}");
+}
+
+#[test]
+fn a_wide_scene_is_the_same_in_hdr_and_in_a_smaller_window() {
+    if gpu().is_none() {
+        return;
+    }
+    let figure = approved_on("fern", page_of(Place::Lake));
+    let wish = Wish { size: 0.7, x: Some(0.4), y: Some(0.4), ..Wish::default() };
+    let lit = Lit { stage: *THE_LAKE, actor: THE_LAKE.actor(figure, 60.0, 0.0, &wish) };
+    let picture = lit.picture(45.0, APPROVED).unwrap();
+    // Light that Skia adds up beyond white is all that differs.
+    let hdr = difference(&ordinary(&lit.light(45.0, APPROVED).unwrap()), &picture);
+    assert!(hdr < 1.0, "{hdr}");
+    let small = size(960, 540);
+    let less: Vec<u8> = half(&picture).chunks_exact(3).flat_map(|p| [p[2], p[1], p[0], 255.0].map(|v| v.round() as u8)).collect();
+    let smaller = difference(&lit.picture(45.0, small).unwrap(), &less);
+    assert!(smaller < 2.0, "{smaller}");
+}
+
+#[test]
+fn frames_that_are_not_wide_and_the_hall_keep_the_page() {
+    assert_eq!(page_of(Place::Hall), draw::Page::TALL);
+    for place in Place::ALL {
+        for size in [size(1080, 1920), size(1080, 1080)] {
+            assert_eq!(place.page(size).unwrap(), draw::Page::TALL, "{}", place.name());
+        }
+    }
+    // What was found out about a figure is kept under a name that has its page.
+    let pages = Place::ALL.map(|place| format!("{:?}", page_of(place)));
+    assert_eq!(pages.iter().collect::<std::collections::BTreeSet<_>>().len(), 6, "{pages:?}");
+}
+
+#[test]
+fn light_beyond_the_page_reaches_the_scene_until_it_has_faded() {
+    let home = Page { x: HALL[0], y: HALL[1], width: HALL[2] };
+    let (unit, frame) = (home.unit(), [[0.0, 0.0], [1920.0, 1080.0]]);
+    let survey = |left: f32| {
+        let sheet = Sheet::new(home.middle(), 900.0 * unit, frame, 1.0 / unit, 1e9, 5);
+        Survey::beyond(&Block::new(left, 400.0, left + 50.0, 460.0), 0.5, 0.0, &home, 900.0, &sheet, HALL)
+    };
+    let all = |s: &Survey| s.colours(0.2).as_flattened().iter().sum::<f32>();
+    // The first two are on the page and beside it, where nothing has faded yet. The light of the second goes to the nearest patches.
+    let [on, beside, fading, faded] = [100.0, 600.0, 900.0, 1200.0].map(survey);
+    assert!((all(&on) - all(&beside)).abs() < 0.02 * all(&on), "{} {}", all(&on), all(&beside));
+    assert!(beside.colours(0.2)[3 * 5 + 4][0] > 0.05 && beside.colours(0.2)[3 * 5][0] == 0.0);
+    assert!(all(&fading) > 0.05 * all(&on) && all(&fading) < 0.9 * all(&on), "{}", all(&fading));
+    assert_eq!(all(&faded), 0.0);
 }
 
 #[test]
@@ -544,4 +652,41 @@ fn every_scene_can_have_any_size() {
             scope.spawn(move || try_all(place));
         }
     });
+}
+
+#[test]
+fn edges_alone_tell_the_same_as_whole_pictures() {
+    let page = Page { x: HALL[0], y: HALL[1], width: HALL[2] };
+    for name in FIGURES {
+        let figure = approved(name);
+        let of = |plane| {
+            let survey = Survey::around(&*figure, 4.0, 0.0, &page, plane);
+            (survey.sides, survey.ends)
+        };
+        assert_eq!(of(None), of(Some(HALL)), "{name}");
+    }
+    let block = Block::new(0.0, 0.0, 30.0, 960.0);
+    assert!(Survey::around(&block, 0.5, 0.0, &page, None).sides > 0.9);
+}
+
+#[test]
+fn what_was_found_out_is_kept() {
+    let dir = folder("kept");
+    let bytes = |survey: Survey| survey.to_bytes();
+    let find = |x| move || survey(&Block::new(x, 100.0, x + 100.0, 200.0), 1.0);
+    let first = bytes(survey_in(&dir, "a", 1_000_000, find(50.0)));
+    assert_eq!(bytes(survey_in(&dir, "a", 1_000_000, || panic!("it was kept"))), first);
+    assert_ne!(bytes(survey_in(&dir, "b", 1_000_000, find(300.0))), first);
+    assert_eq!(names(&dir), ["a.light", "b.light"]);
+    // Half a file counts as none.
+    std::fs::write(dir.join("a.light"), &first[..first.len() / 2]).unwrap();
+    assert_eq!(bytes(survey_in(&dir, "a", 1_000_000, find(50.0))), first);
+    // And so does a changed one.
+    let mut changed = first.clone();
+    *changed.last_mut().unwrap() ^= 1;
+    std::fs::write(dir.join("a.light"), changed).unwrap();
+    assert_eq!(bytes(survey_in(&dir, "a", 1_000_000, find(50.0))), first);
+    // With room for one, the one used last stays.
+    survey_in(&dir, "c", first.len() as u64, find(50.0));
+    assert_eq!(names(&dir), ["c.light"]);
 }

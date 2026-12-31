@@ -9,6 +9,8 @@ struct Numbers {
     soft: vec4f,
     // How much of the figure is seen, from 0 to 1.
     strength: vec4f,
+    // The middle of a figure without edges, and how far from there it starts to fade and has faded, in units. 0 if it has edges.
+    fading: vec4f,
 }
 @group(0) @binding(0) var<uniform> n: Numbers;
 @group(0) @binding(1) var figure: texture_2d<f32>;
@@ -48,6 +50,11 @@ fn light(at: vec2i, size: vec2i) -> vec3f {
             }
         }
         sum = sum / f32(taps * taps) * clamp(enlarge(maps, id.xy, frame).r, 0, 1);
+        if (n.fading.w > 0) {
+            // See `left_at` in layout.rs.
+            let k = smoothstep(n.fading.z, n.fading.w, distance(units(n.view, id.xy), n.fading.xy));
+            sum *= pow(1 - k, 2.2);
+        }
     }
     textureStore(result, id.xy, vec4f(sum + textureLoad(before, min(id.xy, textureDimensions(before) - 1), 0).rgb, 1));
 }

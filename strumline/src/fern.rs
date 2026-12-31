@@ -76,9 +76,7 @@ impl Scene for Fern {
             let r = RADIUS * (WIDEN * q).exp() * (1.0 + 0.12 * self.pulse.beat(t - q * 0.025));
             (r, [CENTRE[0] + (ahead - q).cos() * r, CENTRE[1] + (ahead - q).sin() * r])
         };
-        let [left, top, right, bottom] = self.page.edges();
-        let corner = (CENTRE[0] - left).max(right - CENTRE[0]).hypot((CENTRE[1] - top).max(bottom - CENTRE[1]));
-        let outer = OUTER.max(BEYOND * corner);
+        let outer = OUTER.max(BEYOND * self.page.corner());
         let turns = |r: f64| (r / RADIUS).ln() / WIDEN;
         let reach = (ahead + 2.2).min(turns(outer));
         // A larger spiral needs more pieces to look round.

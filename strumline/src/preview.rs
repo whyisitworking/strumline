@@ -2,11 +2,13 @@
 use crate::film::Film;
 use crate::painter::Painter;
 use crate::screen::Screen;
+use crate::timing::said;
 use crate::transport::Transport;
 use crate::video::Size;
 use anyhow::{Context, Error, Result};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{ErrorKind, OutputCallbackInfo, Stream};
+use std::io::{IsTerminal, Write, stdout};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -26,6 +28,24 @@ const PATIENCE: Duration = Duration::from_secs(3);
 /// The window has its new size when it did not change for this long.
 const SETTLED: Duration = Duration::from_millis(120);
 const NO_SOUND: &str = "There is no sound device to play on";
+
+/// What is played, in seconds.
+pub struct Song {
+    /// How long it is.
+    pub end: f64,
+    /// Where to start in it.
+    pub start: f64,
+    /// How much of the file comes before it, when only a part is played. Positions are told as in the file.
+    pub before: f64,
+}
+
+impl Song {
+    /// Where the song is and whether it plays, in a line that other programs can read too.
+    pub fn position(&self, t: f64, playing: bool) -> String {
+        let [now, end] = [t, self.end].map(|t| said(self.before + t));
+        format!("{}: {now} of {end}", if playing { "Playing" } else { "Paused" })
+    }
+}
 
 /// What the sound device and the window share.
 struct Player {
@@ -54,13 +74,17 @@ struct Speaker {
 
 impl Speaker {
     /// Opens the default device. Asks `sound_at` for the song again if the device runs at another rate.
-    fn open(player: &Shared, sound_at: &impl Fn(u32) -> Result<Vec<f32>>) -> Result<Speaker> {
+    /// The first time, it starts `start` seconds into the song.
+    fn open(player: &Shared, start: f64, sound_at: &impl Fn(u32) -> Result<Vec<f32>>) -> Result<Speaker> {
         let device = cpal::default_host().default_output_device().context(NO_SOUND)?;
         let config = device.default_output_config().context(NO_SOUND)?.config();
         if lock(player).rate != config.sample_rate {
             let sound = sound_at(config.sample_rate)?;
             let mut player = lock(player);
             player.transport.replace_sound(sound, config.sample_rate);
+            if player.rate == 0 {
+                player.transport.jump(start);
+            }
             player.rate = config.sample_rate;
         }
         let channels = config.channels as usize;
@@ -98,21 +122,23 @@ pub fn window(video: Size) -> (usize, usize) {
 }
 
 /// Plays until the window is closed. `sound_at` gives the song in stereo at a number of samples a second.
-pub fn play(film: &(impl Film + ?Sized), end: f64, size: Size, title: &str, sound_at: impl Fn(u32) -> Result<Vec<f32>>) -> Result<()> {
+pub fn play(film: &(impl Film + ?Sized), song: &Song, size: Size, title: &str, sound_at: impl Fn(u32) -> Result<Vec<f32>>) -> Result<()> {
     let sound_at = |rate: u32| -> Result<Vec<f32>> {
         let mut sound = sound_at(rate)?;
-        sound.resize((end * rate as f64).round() as usize * 2, 0.0);
+        sound.resize((song.end * rate as f64).round() as usize * 2, 0.0);
         Ok(sound)
     };
     let events = EventLoop::new().context("Could not open a window")?;
     // `open` sees that this is no real rate, and gets the sound.
     let player = Arc::new(Mutex::new(Player { transport: Transport::new(vec![], 1), rate: 0, filled: Instant::now() }));
     let (wide, high) = window(size);
-    Painter::run(film, end, fitting((wide, high), size), |painter| {
+    Painter::run(film, song.end, fitting((wide, high), size), |painter| {
         let mut show = Show {
             painter,
             player,
             sound_at: &sound_at,
+            song,
+            told: String::new(),
             title,
             size,
             bright: film.is_bright(),
@@ -122,7 +148,11 @@ pub fn play(film: &(impl Film + ?Sized), end: f64, size: Size, title: &str, soun
             resized: None,
             trouble: None,
         };
-        events.run_app(&mut show).context("Could not open a window")?;
+        let ran = events.run_app(&mut show).context("Could not open a window");
+        if !show.told.is_empty() && stdout().is_terminal() {
+            println!();
+        }
+        ran?;
         show.trouble.map_or(Ok(()), Err)
     })
 }
@@ -139,6 +169,9 @@ struct Show<'a, S> {
     painter: &'a Painter,
     player: Shared,
     sound_at: &'a S,
+    song: &'a Song,
+    /// The last position that was told.
+    told: String,
     title: &'a str,
     size: Size,
     bright: bool,
@@ -157,17 +190,35 @@ impl<S: Fn(u32) -> Result<Vec<f32>>> Show<'_, S> {
         let window = Arc::new(events.create_window(look).context("Could not open a window")?);
         let screen = Screen::new(window.clone(), self.bright)?;
         self.open = Some((window, screen));
-        self.fit();
-        self.speaker = Some(Speaker::open(&self.player, self.sound_at)?);
+        self.fit(self.song.start);
+        self.speaker = Some(Speaker::open(&self.player, self.song.start, self.sound_at)?);
         println!("Space: pause or play   Left and Right: jump 5 seconds   Esc: close");
         Ok(())
     }
 
-    /// Asks for pictures of the size of the window.
-    fn fit(&mut self) {
+    /// Tells the position when it is another second, and when playing starts or stops. In a terminal the line is replaced, and
+    /// anywhere else each one is a line of its own.
+    fn tell(&mut self) {
+        // It did not start, which is an error of its own.
+        if self.speaker.is_none() && self.lost.is_none() {
+            return;
+        }
+        let playing = lock(&self.player).transport.is_playing();
+        let line = self.song.position(heard(&self.player), playing);
+        if line == self.told {
+            return;
+        }
+        let mut out = stdout();
+        // Nobody may be reading any more, and the window goes on.
+        let _ = if out.is_terminal() { write!(out, "\r{line}\x1b[K").and_then(|()| out.flush()) } else { writeln!(out, "{line}") };
+        self.told = line;
+    }
+
+    /// Asks for pictures of the size of the window, from the moment `t`.
+    fn fit(&mut self, t: f64) {
         if let Some((window, _)) = &self.open {
             let pixels = window.inner_size();
-            self.painter.resized(fitting((pixels.width as usize, pixels.height as usize), self.size), heard(&self.player));
+            self.painter.resized(fitting((pixels.width as usize, pixels.height as usize), self.size), t);
         }
     }
 
@@ -209,7 +260,7 @@ impl<S: Fn(u32) -> Result<Vec<f32>>> Show<'_, S> {
         if Instant::now() < lost.again {
             return Ok(());
         }
-        match Speaker::open(&self.player, self.sound_at) {
+        match Speaker::open(&self.player, 0.0, self.sound_at) {
             Ok(speaker) => {
                 self.speaker = Some(speaker);
                 if lost.playing {
@@ -266,12 +317,13 @@ impl<S: Fn(u32) -> Result<Vec<f32>>> ApplicationHandler for Show<'_, S> {
         }
         if self.resized.is_some_and(|when| when.elapsed() > SETTLED) {
             self.resized = None;
-            self.fit();
+            self.fit(heard(&self.player));
         }
         // Only new pictures go to the screen: others would queue up and make the next ones late.
         if let (Some((_, screen)), Some(picture)) = (&mut self.open, self.painter.show(heard(&self.player))) {
             screen.show(&picture.pixels, picture.size);
         }
+        self.tell();
         // Twice as often as there are pictures: the pause between looks is always a little too long.
         events.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_secs(1) / 120));
     }

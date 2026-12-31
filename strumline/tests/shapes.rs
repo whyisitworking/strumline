@@ -18,7 +18,7 @@ fn a_page_is_540_on_its_shorter_side() {
     for (width, height, page) in
         [(1080, 1920, [540.0, 960.0]), (1920, 1080, [960.0, 540.0]), (720, 720, [540.0, 540.0]), (3840, 240, [8640.0, 540.0])]
     {
-        let Page { width, height } = Page::of(size(width, height));
+        let Page { width, height, .. } = Page::of(size(width, height));
         assert_eq!([width, height], page);
     }
     assert_eq!(Page::of(size(1080, 1920)), Page::TALL);

@@ -67,6 +67,7 @@ strumline hdr=on fps=30 "Song.mp3" visual=ring scene=lake part=0:40-1:20 --draft
 | `--still 0:50,1:10` | Save pictures of these moments instead of a video, and look at them. Not with `hdr=on` |
 | `--draft` | Half size and 30 frames a second, for a quick look |
 | `--preview` | Play it live in a window, with sound. It runs until the user closes the window, so start it in the background, and only when the user wants it |
+| `--at 1:10` | With `--preview`: start at this moment of the song |
 
 `strumline --help` lists the rest. If something is written wrongly, the message says how to write it.
 
@@ -98,6 +99,6 @@ If the command and the `.playlist` file disagree, `strumline` stops. `--force` t
 
 - Without `out=`, the video goes next to the song, and one of the same name is replaced without asking.
 - `one-line` needs a part with at least 81 strums. If it refuses, use a longer part or another figure.
-- Tall figures that are cut at the sides (fern, unfurl, one-line) get soft edges automatically, except in the hall, where the window frame hides the cut.
+- In wide videos, figures that reach far (fern, unfurl, one-line) spread out and fade towards the sides. In tall and square videos they are cut at the sides of a tall page, with soft edges. In the hall the window frame hides the cut, in every shape.
 - In 3D scenes the light comes from where the figure normally stands. Small moves look right; with a large change of `x` or `y` the light no longer fits. Check a still.
 - In the forest, two thin trunks stand in front of the figure on purpose. Near things hide it in the other 3D scenes as well.

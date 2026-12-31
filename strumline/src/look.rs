@@ -39,10 +39,10 @@ const DARKEST: f64 = 0.6;
 
 const SOFT_WHITE: u32 = 0xf2eee6;
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Look(Kind);
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 enum Kind {
     /// The figure's own colours, turned by so many degrees.
     Turned(f64),

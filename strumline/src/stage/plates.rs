@@ -11,6 +11,7 @@ use bytemuck::{Pod, Zeroable};
 use serde::Deserialize;
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
+use std::sync::mpsc::sync_channel;
 use wgpu::TextureFormat;
 
 /// The files of one scene, which are part of the program.
@@ -140,7 +141,11 @@ impl Plates {
             let [green, blue, red] = planes;
             let colours = [red, green, blue];
             if picture < PATCHES {
-                small.extend(colours.each_ref().map(|plane| shrink(plane, width, height, scale)));
+                let lanes = std::thread::scope(|scope| {
+                    let lanes = colours.each_ref().map(|plane| scope.spawn(move || shrink(plane, width, height, scale)));
+                    lanes.map(|lane| lane.join().expect("shrinking cannot fail"))
+                });
+                small.extend(lanes);
             }
             waiting.extend(colours.map(|plane| (plane, scale)));
             picture += 1;
@@ -193,7 +198,11 @@ fn read_png(file: &[u8], width: usize, height: usize) -> Result<Vec<u8>> {
     })
 }
 
-/// Unpacks a film. `each` gets the three planes of every picture, `length` bytes each, until it fails.
+/// Pictures that wait while another is worked on. Each takes 50 MB.
+const WAITING: usize = 2;
+
+/// Unpacks a film. `each` gets the three planes of every picture, `length` bytes each, until it fails. The next pictures are read
+/// meanwhile.
 fn decode(film: &'static [u8], length: usize, mut each: impl FnMut([Vec<u8>; 3]) -> Result<()>) -> Result<()> {
     let mut child = start(
         Command::new("ffmpeg")
@@ -206,19 +215,17 @@ fn decode(film: &'static [u8], length: usize, mut each: impl FnMut([Vec<u8>; 3])
     let (mut give, mut take) = (child.stdin.take().expect("stdin was piped"), child.stdout.take().expect("stdout was piped"));
     let taken = std::thread::scope(|scope| {
         scope.spawn(move || give.write_all(film));
-        let taken = 'pictures: loop {
-            let mut planes = [(); 3].map(|_| vec![0; length]);
-            for plane in &mut planes {
-                if take.read_exact(plane).is_err() {
-                    break 'pictures Ok(());
+        let (tell, pictures) = sync_channel(WAITING);
+        // When this ends, ffmpeg has nobody to give pictures to and ends too.
+        scope.spawn(move || {
+            loop {
+                let mut planes = [(); 3].map(|_| vec![0; length]);
+                if planes.iter_mut().any(|plane| take.read_exact(plane).is_err()) || tell.send(planes).is_err() {
+                    break;
                 }
             }
-            if let Err(why) = each(planes) {
-                break Err(why);
-            }
-        };
-        drop(take);
-        taken
+        });
+        pictures.into_iter().try_for_each(&mut each)
     });
     let done = child.wait()?;
     taken?;
