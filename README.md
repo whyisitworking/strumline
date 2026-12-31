@@ -122,13 +122,13 @@ strumline scene=lake "Song A.wav" visual=ring colour=ember "Song B.wav" "Song C.
 
 This saves `Night songs-lake.mp4` and `Night songs.playlist` next to the songs. Settings before the first song are for all songs, and settings after a song are for that song. A song without a figure or colours gets some that differ from its neighbours'.
 
-Each song can also have its own scene. Where the scene changes, one place fades slowly into the other:
+Each song can also have its own scene. Where the scene changes, one place fades slowly into the other, together with its figure, and the picture gets darker while they mix:
 
 ```bash
 strumline "Song A.wav" scene=lake "Song B.wav" scene=forest "Song C.wav" scene=forest
 ```
 
-The change takes 14.5 seconds: the first song has 12 seconds to go, and the next one comes within 4. For 1.5 seconds between them both are heard, but the first figure is gone before the next one appears. So each song needs about 16 seconds between two such changes. `join=` makes them shorter or longer.
+The change takes 14.5 seconds: the first song has 12 seconds to go, and the next one comes within 4. For 1.5 seconds between them both are heard. So each song needs about 16 seconds between two such changes. `join=` makes them shorter or longer.
 
 With more than one scene, the video is called `Night songs-mix.mp4`. Give every song a scene, or none: black and scenes cannot be mixed in one video.
 

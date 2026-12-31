@@ -7,6 +7,9 @@ use crate::timeline::Timeline;
 use crate::video::{Size, picture};
 use anyhow::Result;
 
+/// How much of the light is gone in the middle of a change between two scenes.
+pub const DARKER: f64 = 0.8;
+
 /// The figures on black.
 pub struct OnBlack<'a> {
     pub timeline: &'a Timeline,
@@ -15,7 +18,7 @@ pub struct OnBlack<'a> {
 }
 
 /// The figures in the scenes that they light. Those in the same scene light it together. Where the scene changes, both scenes are
-/// drawn whole, and one fades into the other.
+/// drawn whole with their figures, and one fades into the other. The picture gets darker while they mix.
 pub struct InScenes<'a> {
     pub timeline: &'a Timeline,
     /// Each scene once, with its figures. Each of those comes with the number of its song.
@@ -69,13 +72,16 @@ impl InScenes<'_> {
         for (stage, actors) in &self.scenes {
             let role = |&(song, actor): &(usize, _)| {
                 let strength = self.timeline.strength(song, t);
-                // While the scene fades, its figure goes before the figure of the other scene comes.
-                let own = if changes { self.timeline.alone(song, t) } else { strength };
+                // Where the scene changes, a figure fades with its whole scene.
+                let own = if changes { 1.0 } else { strength };
                 (strength > 0.0).then(|| Role { actor, inside: self.timeline.inside(song, t), strength: own })
             };
             let roles: Vec<Role> = actors.iter().filter_map(role).collect();
             if self.scenes.len() == 1 || !roles.is_empty() {
-                scenes.push((*stage, roles, if changes { share(actors) } else { 1.0 }));
+                let share = share(actors);
+                // The shares of both scenes are 1 together, so the light left is the same for both.
+                let left = 1.0 - DARKER * 4.0 * share * (1.0 - share);
+                scenes.push((*stage, roles, if changes { share * left } else { 1.0 }));
             }
         }
         scenes

@@ -84,29 +84,9 @@ fn another_scene_comes_slowly_and_starts_before_the_song_is_over() {
     );
     assert_eq!(timeline.frames(), 3510);
     assert_eq!(timeline.pieces()[..3], [piece(0, 480, &[0]), piece(480, 870, &[0, 1]), piece(1350, 1440, &[1])]);
-    // The scenes are equal in the middle of the change, and the figures change places in the middle of what both songs have.
+    // Both are equal in the middle of the change.
     let seen = |frame: f64| [0, 1].map(|song| timeline.strength(song, frame / 60.0));
     assert_eq!([seen(480.0), seen(915.0), seen(1350.0)], [[1.0, 0.0], [0.5, 0.5], [0.0, 1.0]]);
-    let alone = |frame: f64| [0, 1].map(|song| timeline.alone(song, frame / 60.0));
-    assert_eq!([alone(480.0), alone(1155.0), alone(1350.0)], [[1.0, 0.0], [0.0, 0.0], [0.0, 1.0]]);
-    assert!(alone(1150.0)[0] > 0.0 && alone(1160.0)[1] > 0.0);
-}
-
-#[test]
-fn two_figures_are_never_there_at_once() {
-    let mut random = Random(4);
-    for n in 0..200 {
-        let songs = playlist(&mut random);
-        let fps = if n % 2 == 0 { 30 } else { 60 };
-        let timeline = Timeline::new(&songs, fps).unwrap();
-        for frame in 0..timeline.frames() {
-            let t = frame as f64 / fps as f64;
-            let there: Vec<usize> = (0..songs.len()).filter(|&i| timeline.alone(i, t) > 0.0).collect();
-            assert!(there.len() <= 1, "playlist {n}, frame {frame}: {there:?}");
-            // A figure is there only while its scene is.
-            assert!(there.iter().all(|&i| timeline.strength(i, t) > 0.0), "playlist {n}, frame {frame}: {there:?}");
-        }
-    }
 }
 
 #[test]

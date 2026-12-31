@@ -119,20 +119,6 @@ impl Timeline {
         done(song) * (1.0 - done(song + 1))
     }
 
-    /// How much of a song's figure is seen, where no two are seen together: one is gone before the next comes.
-    pub fn alone(&self, song: usize, t: f64) -> f64 {
-        let now = t * self.fps as f64;
-        // The change into a song: where it starts, where the figures change places, and where it ends.
-        let change = |song: usize| {
-            let slot = self.slots.get(song).filter(|slot| slot.join > 0)?;
-            let (before, end) = (self.slots[song - 1], (slot.start + slot.before) as f64);
-            Some((end - slot.join as f64, (slot.start + before.start + before.frames) as f64 / 2.0, end))
-        };
-        let come = change(song).map_or(1.0, |(_, middle, end)| draw::ease((now - middle) / (end - middle)));
-        let gone = change(song + 1).map_or(0.0, |(start, middle, _)| draw::ease((now - start) / (middle - start)));
-        come * (1.0 - gone)
-    }
-
     /// How far into a song that moment is, in seconds. Below 0 before it starts.
     pub fn inside(&self, song: usize, t: f64) -> f64 {
         t - self.slots[song].start as f64 / self.fps as f64

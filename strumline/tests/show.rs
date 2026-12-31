@@ -7,7 +7,7 @@ use strumline::fern::Fern;
 use strumline::film::Film;
 use strumline::parts::Parts;
 use strumline::ring::Ring;
-use strumline::show::{InScenes, OnBlack};
+use strumline::show::{DARKER, InScenes, OnBlack};
 use strumline::stage::layout::{Page, Wish};
 use strumline::stage::survey::Survey;
 use strumline::stage::{Actor, Place, Role, Stage};
@@ -263,61 +263,37 @@ fn a_change_of_scene_fades_from_one_place_to_the_other() {
         (stage, [Role { actor, inside: timeline.inside(song, t), strength }])
     };
     let picture = |song: usize, t: f64| {
-        let (stage, role) = alone(song, t, timeline.alone(song, t));
+        let (stage, role) = alone(song, t, 1.0);
         stage.with(&role, t, SMALL).unwrap()
     };
     let light = |song: usize, t: f64| {
-        let (stage, role) = alone(song, t, timeline.alone(song, t));
+        let (stage, role) = alone(song, t, 1.0);
         stage.light_with(&role, t, SMALL).unwrap()
     };
 
-    // Before, at the first picture, and after: one scene alone, with its figure as bright as the timeline says.
+    // Before, at the first picture, and after: one scene alone, with its figure.
     for (song, number) in [(0, 30), (0, 48), (1, 135), (1, 200)] {
         let t = number as f64 / 30.0;
         assert!(both.picture(t, SMALL).unwrap() == picture(song, t), "picture {number}");
         assert!(both.light(t, SMALL).unwrap() == light(song, t), "picture {number} in HDR");
     }
-    // At the last picture less than a thousandth of the light before is left. In HDR that can be seen beside the brightest lines.
+    // At the last picture less than a thousandth of the light before is left, and little of the new light is missing. In HDR that can be seen beside the brightest lines.
     let last = 134.0 / 30.0;
     assert!(furthest(&both.picture(last, SMALL).unwrap(), &picture(1, last)) <= 1);
     let [ours, new, old] = [both.light(last, SMALL).unwrap(), light(1, last), light(0, last)].map(|picture| bright(&picture));
-    assert!(ours.iter().zip(&new).zip(&old).all(|((ours, new), old)| (ours - new).abs() <= (old + new) / 1000.0 + 0.002 * new + 1e-5));
+    assert!(ours.iter().zip(&new).zip(&old).all(|((ours, new), old)| (ours - new).abs() <= (old + new) / 1000.0 + 0.004 * new + 1e-5));
 
-    // In the middle, the mean of the light of both places. Only the first still has its figure.
+    // In the middle, as much light of both places, with their figures, and less of it all.
     let bytes = |picture: &[u8]| linear(picture.iter().map(|v| *v as f32 / 255.0));
-    let mean = |[a, b]: [Vec<f32>; 2]| -> Vec<f32> { a.iter().zip(&b).map(|(a, b)| (a + b) / 2.0).collect() };
+    let mean = |[a, b]: [Vec<f32>; 2]| -> Vec<f32> { a.iter().zip(&b).map(|(a, b)| (a + b) / 2.0 * (1.0 - DARKER as f32)).collect() };
     let near = |ours: Vec<f32>, wanted: Vec<f32>| {
         ours.iter().zip(&wanted).all(|(a, b)| (a.powf(1.0 / 2.2) - b.powf(1.0 / 2.2)).abs() <= 1.01 / 255.0)
     };
     let middle = 91.5 / 30.0;
-    assert!(timeline.alone(0, middle) > 0.0 && timeline.alone(1, middle) == 0.0);
     let wanted = mean([0, 1].map(|song| bytes(&picture(song, middle))));
     assert!(near(bytes(&both.picture(middle, SMALL).unwrap()), wanted));
     let wanted = mean([0, 1].map(|song| bright(&light(song, middle))));
     assert!(near(bright(&both.light(middle, SMALL).unwrap()), wanted));
-}
-
-#[test]
-fn two_figures_in_different_scenes_are_never_seen_together() {
-    if gpu().is_none() {
-        return;
-    }
-    let figure = || Box::new(Block::new(100.0, 200.0, 440.0, 700.0)) as Box<dyn Scene>;
-    let nothing = || Box::new(Block { until: -1e9, ..Block::new(0.0, 0.0, 1.0, 1.0) }) as Box<dyn Scene>;
-    let place = |place| stage_and_actors(vec![(figure(), Wish::default()), (nothing(), Wish::default())], place, 8.0);
-    let [(lake, first), (forest, second)] = [Place::Lake, Place::Forest].map(place);
-    let timeline = change_of_scene();
-    // Each figure can be there or not.
-    let film = |a: usize, b: usize| InScenes {
-        timeline: &timeline,
-        scenes: vec![(&lake, vec![(0, &first[a])]), (&forest, vec![(1, &second[b])])],
-    };
-    let (both, only_first, only_second) = (film(0, 0), film(0, 1), film(1, 0));
-    for i in (48..=135).step_by(3).chain([115, 116]) {
-        let picture = |film: &InScenes| film.picture(i as f64 / 30.0, SMALL).unwrap();
-        let ours = picture(&both);
-        assert!(ours == picture(if i <= 115 { &only_first } else { &only_second }), "picture {i}");
-    }
 }
 
 fn bright(light: &[u16]) -> Vec<f32> {
@@ -352,11 +328,9 @@ fn a_change_of_scene_has_no_jump() {
         let most = steps.iter().copied().fold(0.0, f64::max);
         println!("{name}: at most {most:.5} from one picture to the next, usually {usual:.5}, and {all:.4} in all");
         assert!(all > 0.01, "{name}: {all}");
-        // Both scenes fade over 87 pictures, and the second figure comes within 19.5. A fade goes at most 1.5 times as fast as a straight line.
-        assert!(most <= usual + light * 1.5 * (2.0 / 87.0 + 1.0 / 19.5), "{name}: {most}");
-        // Until the second figure comes, after picture 115, only the first fades beside the scenes, over 67.5.
-        let before = steps[..73].iter().copied().fold(0.0, f64::max);
-        assert!(before <= usual + light * 1.5 * (2.0 / 87.0 + 1.0 / 67.5), "{name}: {before}");
+        // Both scenes fade over 87 pictures, with their figures, and get darker and lighter meanwhile: together at most 2.5 times as
+        // fast as a straight line.
+        assert!(most <= usual + light * 2.5 * 2.0 / 87.0, "{name}: {most}");
     }
 }
 
