@@ -419,8 +419,8 @@ fn check_out(out: &Path, songs: &[&PathBuf], tracks: &[&PathBuf], keep: bool) ->
 }
 
 /// What a figure is drawn on. In a scene it keeps its own page, and the scene has the shape of the video.
-fn page(wish: &Wish, size: Size) -> Page {
-    if wish.place.is_some() { Page::TALL } else { Page::of(size) }
+fn page(wish: &Wish, size: Size) -> Result<Page> {
+    wish.place.map_or(Ok(Page::of(size)), |place| place.page(size))
 }
 
 fn draw(visual: Visual, look: Look, timing: &Timing, page: Page, glow: f64) -> Result<Box<dyn Scene>> {
@@ -595,7 +595,7 @@ fn main() -> Result<()> {
     };
     let label = label(&wish, visual, &shape);
     let title = wish.title(&look, size, (0.0, timing.end), 0.0)?;
-    let scene = draw(visual, look, &timing, page(&wish, size), wish.glow)?;
+    let scene = draw(visual, look, &timing, page(&wish, size)?, wish.glow)?;
     let place = wish.place;
     let film: Box<dyn Film> = match place {
         Some(place) => {

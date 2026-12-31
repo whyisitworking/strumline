@@ -166,7 +166,7 @@ Settings describe the video, and are written `name=value`. With one song, those 
 | `visual=fern` | The [figure](#figures) |
 | `colour=ember` | A [palette or your own colours](#colours). `colour=original` keeps the figure's own |
 | `scene=lake` | The [scene](#scenes). With several songs, before the first it is for all of them |
-| `size=1.2` | In a scene, how large the figure is. 1 is normal |
+| `size=1.2` | In a scene, how large the figure is. 1 is normal. In wide videos large figures fade towards the sides; in tall ones, and in the hall, they end at the sides of a tall page |
 | `x=0.4 y=0.5` | In a scene, where the middle of the figure is: 0 is the left or top edge, 1 the right or bottom |
 | `light=0.6` | In a scene, how brightly the figure lights it, from 0.3 to 2. 1 is normal. The figure itself stays as bright as it is |
 | `haze=1.5` | In a scene, how much mist there is, from 0 for clear air to 2. 1 is normal. The star chart has none |

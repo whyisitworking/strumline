@@ -1,9 +1,9 @@
 //! The pass before drawing. It draws the figure small for every moment, to know what depends on more than one of them:
 //! the light the figure gives, which fades slowly, how bright the scene has to be, and whether light touches the edges.
-use super::layout::Page;
+use super::layout::{Page, Sheet, left_at};
 use crate::draw::Scene;
 use crate::timing::sum;
-use crate::video::{DRAFT, picture_in, workers};
+use crate::video::{DRAFT, Size, Stand, picture_in, workers};
 use bytemuck::{Pod, Zeroable};
 use skia_safe::{IRect, Region, region::RegionOp};
 
@@ -19,7 +19,7 @@ const RATE: f64 = 30.0;
 /// How much light stays from one of these moments to the next.
 const STAYS: f32 = 0.55;
 /// The brightness is measured on pictures this many times smaller.
-const SMALLER: usize = 5;
+pub const SMALLER: usize = 5;
 
 pub struct Survey {
     colours: Vec<Colours>,
@@ -44,6 +44,16 @@ struct Head {
     brightest: Colours,
     sides: f32,
     ends: f32,
+}
+
+/// The small picture of the figure that is looked at.
+struct View {
+    size: Size,
+    stand: Stand,
+    /// Where the picture is in the scene: left, top, width and height in units.
+    place: [f64; 4],
+    /// How much of its light each pixel keeps, row by row. Empty if they keep it all.
+    left: Vec<f32>,
 }
 
 /// What one moment tells.
@@ -85,12 +95,29 @@ impl Survey {
     /// the song itself. `page` and `plane`, the plane that lit the pictures of the scene, are both in units. Scenes that are
     /// drawn have no plane.
     pub fn around(figure: &dyn Scene, end: f64, margin: f64, page: &Page, plane: Option<[f64; 4]>) -> Survey {
+        let place = [page.x, page.y, page.width, page.height()];
+        Survey::of(figure, end, margin, &View { size: DRAFT, stand: Stand::on_page(DRAFT), place, left: vec![] }, plane)
+    }
+
+    /// The same for a figure in a wide scene, which fades after `side` of its own units instead of ending with its page.
+    /// `sheet` is counted in units of the scene.
+    pub fn beyond(figure: &dyn Scene, end: f64, margin: f64, page: &Page, side: f64, sheet: &Sheet, plane: [f64; 4]) -> Survey {
+        let size = sheet.size(DRAFT.fps);
+        let stand = sheet.stand(page.middle(), page.unit());
+        let [width, height] = [size.width, size.height].map(|v| v as f64 / sheet.scale);
+        let middle: [f64; 2] = std::array::from_fn(|i| (page.middle()[i] - sheet.start[i]) * sheet.scale);
+        let far = |x: i32, y: i32| (x as f64 + 0.5 - middle[0]).hypot(y as f64 + 0.5 - middle[1]) / (page.unit() * sheet.scale);
+        let left = (0..size.height).flat_map(|y| (0..size.width).map(move |x| left_at(far(x, y), side) as f32)).collect();
+        Survey::of(figure, end, margin, &View { size, stand, place: [sheet.start[0], sheet.start[1], width, height], left }, Some(plane))
+    }
+
+    fn of(figure: &dyn Scene, end: f64, margin: f64, view: &View, plane: Option<[f64; 4]>) -> Survey {
         let frames = ((end * RATE).ceil() as usize).max(1);
         let before = (margin * RATE).ceil() as usize;
         let all = before + (((end + margin) * RATE).ceil() as usize).max(frames);
-        let (width, height) = (DRAFT.width as usize, DRAFT.height as usize);
-        let large = plane.map(|p| Patches::new(width, height, page, p));
-        let small = plane.map(|p| Patches::new(width / SMALLER, height / SMALLER, page, p));
+        let (width, height) = (view.size.width as usize, view.size.height as usize);
+        let large = plane.map(|p| Patches::new(width, height, &view.place, p, view.left.clone()));
+        let small = plane.map(|p| Patches::new(width / SMALLER, height / SMALLER, &view.place, p, fewer(&view.left, width)));
         let linear: [f32; 256] = std::array::from_fn(|v| (v as f32 / 255.0).powf(2.2));
         // Without a plane only the edges are looked at, so nothing else is drawn.
         let edges = || {
@@ -102,7 +129,7 @@ impl Survey {
         };
         let look = |i: usize| {
             let region = plane.is_none().then(edges);
-            let pixels = picture_in(figure, (i as f64 - before as f64) / RATE, DRAFT, region.as_ref());
+            let pixels = picture_in(figure, (i as f64 - before as f64) / RATE, view.size, view.stand, region.as_ref());
             let less = shrink(&pixels, width, height);
             let (w, h) = (width / SMALLER, height / SMALLER);
             let light = |x: usize, y: usize| less[(y * w + x) * 4..][..3].iter().map(|v| linear[*v as usize]).fold(0.0, f32::max);
@@ -199,17 +226,25 @@ fn shrink(pixels: &[u8], width: usize, height: usize) -> Vec<u8> {
     sums.iter().map(|s| ((s + count / 2) / count) as u8).collect()
 }
 
-/// How much each pixel of a picture on the page lights each patch.
+/// The numbers of the smaller picture: those in the middle of each square.
+fn fewer(left: &[f32], width: usize) -> Vec<f32> {
+    let rows = left.chunks_exact(width).skip(SMALLER / 2).step_by(SMALLER);
+    rows.flat_map(|row| row.iter().skip(SMALLER / 2).step_by(SMALLER).copied()).collect()
+}
+
+/// How much each pixel of a picture of the figure lights each patch.
 struct Patches {
     width: usize,
+    /// See `View`.
+    left: Vec<f32>,
     columns: Vec<Vec<(usize, f32)>>,
     rows: Vec<Vec<(usize, f32)>>,
 }
 
 impl Patches {
-    fn new(width: usize, height: usize, page: &Page, plane: [f64; 4]) -> Patches {
-        let columns = shares(width, page.x, page.width, plane[0], plane[2], ACROSS);
-        Patches { width, columns, rows: shares(height, page.y, page.height(), plane[1], plane[3], DOWN) }
+    fn new(width: usize, height: usize, [x, y, w, h]: &[f64; 4], plane: [f64; 4], left: Vec<f32>) -> Patches {
+        let columns = shares(width, *x, *w, plane[0], plane[2], ACROSS);
+        Patches { width, left, columns, rows: shares(height, *y, *h, plane[1], plane[3], DOWN) }
     }
 
     fn colours(&self, pixels: &[u8], linear: &[f32; 256]) -> Colours {
@@ -218,9 +253,11 @@ impl Patches {
             if row.chunks_exact(4).all(|p| p[..3] == [0; 3]) {
                 continue;
             }
+            let left = self.left.get(y * self.width..).filter(|left| !left.is_empty());
             for (across, column) in self.columns.iter().enumerate() {
                 let mut sum = [0.0f32; 3];
                 for &(x, share) in column {
+                    let share = left.map_or(share, |left| share * left[x]);
                     for c in 0..3 {
                         sum[c] += share * linear[row[x * 4 + 2 - c] as usize];
                     }

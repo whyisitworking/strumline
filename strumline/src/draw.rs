@@ -17,16 +17,18 @@ pub const SHORT: f64 = 540.0;
 pub struct Page {
     pub width: f64,
     pub height: f64,
+    /// How far from its middle the figure is seen, to the sides and up or down, where the page does not end it: in a wide scene.
+    pub beyond: Option<[f64; 2]>,
 }
 
 impl Page {
     /// The usual page, and the one for figures in a scene.
-    pub const TALL: Page = Page { width: SHORT, height: 960.0 };
+    pub const TALL: Page = Page { width: SHORT, height: 960.0, beyond: None };
 
     pub fn of(size: Size) -> Page {
         let (width, height) = (size.width as f64, size.height as f64);
         let short = width.min(height);
-        Page { width: SHORT * width / short, height: SHORT * height / short }
+        Page { width: SHORT * width / short, height: SHORT * height / short, beyond: None }
     }
 
     /// Where the middle of the figure is: a little above the middle in tall videos, and exactly there in all others.
@@ -43,9 +45,23 @@ impl Page {
 
     /// The left, top, right and bottom edge of the page, as a figure of full size sees them.
     pub fn edges(&self) -> [f64; 4] {
+        if let Some([side, up]) = self.beyond {
+            // The user can move the figure, so what is seen above it can be as far away as what is beside it.
+            let far = side.max(up);
+            return [CENTRE[0] - far, CENTRE[1] - far, CENTRE[0] + far, CENTRE[1] + far];
+        }
         let [x, y] = self.centre();
         let (left, top) = (CENTRE[0] - x, CENTRE[1] - y);
         [left, top, left + self.width, top + self.height]
+    }
+
+    /// How far the farthest corner is from the middle of the figure.
+    pub fn corner(&self) -> f64 {
+        let [side, up] = self.beyond.unwrap_or_else(|| {
+            let [left, top, right, bottom] = self.edges();
+            [(CENTRE[0] - left).max(right - CENTRE[0]), (CENTRE[1] - top).max(bottom - CENTRE[1])]
+        });
+        side.hypot(up)
     }
 }
 

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- In scenes that are wider than tall, figures are no longer cut at the sides. The fern, unfurl and one line go on beyond their old tall page and fade towards the sides of the picture, and the light, the mist and the reflections follow. Figures keep their size and place. The hall stays as it was, because its window ends the figure, and so do tall and square videos and all videos on black. These videos and their preview need more memory.
 - Scenes start sooner, in the preview, stills and videos. The scene is unpacked while the figure is looked at, the star chart and the rain window look only at what they need, and what was found out about a figure is kept in `~/.cache/strumline-light` for the next time, up to 50 MB. The pictures are the same.
 - `--preview --at 1:10` starts the preview at that moment of the song, with the figure and the title as they are there in the video.
 - The preview tells where it is: `Playing: 1:10 of 2:45` once a second, and `Paused: 1:12 of 2:45`.

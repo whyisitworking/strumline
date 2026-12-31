@@ -609,7 +609,7 @@ fn figure(asked: &Asked, plan: &Plan, song: usize) -> Result<Box<dyn Scene>> {
     let mut timing = plan.timings[song].clone();
     (timing.punch, timing.pitches) = loudness::hear(&decode(&wish.song, RATE, 1, &wish.part)?);
     let visual = Visual::read(&plan.visuals[song])?.expect("a figure was picked");
-    draw(visual, colour(&plan.colours[song])?.look(), &timing, page(wish, asked.size), wish.glow)
+    draw(visual, colour(&plan.colours[song])?.look(), &timing, page(wish, asked.size)?, wish.glow)
 }
 
 /// Draws the pieces that are not there yet, in order.
