@@ -68,7 +68,7 @@ Things that work well enough for now and should be fixed later. Saving videos co
 ### 12. Two loud whole songs can be too loud together where the scene changes
 - **Where:** `write_sound` in `strumline/src/several.rs` adds the end of one song to the start of the next, for 1.5 s normally. Songs cut with `part=` fade there, whole songs do not.
 - **Matters when:** a whole song is still loud at its very end and the next one starts loud. The sum can go over the loudest a file can hold, and crackle. Not heard so far. In the 12 songs of Side B it cannot happen: the loudest end and the loudest start together reach under half of what fits.
-- **Fix:** fade whole songs there as well, if the user wants that.
+- **Fix:** turn both down only as far as needed while they overlap. Do not fade whole songs there: the user decided on 31 December 2026 that they stay as recorded.
 
 ## Fixed
 
