@@ -8,6 +8,7 @@ pub const HEIGHT: f64 = 1080.0;
 const MIDDLE: f64 = 0.447;
 
 /// The place a scene has for the figure, in units.
+#[derive(Clone, Copy)]
 pub struct Home {
     /// Where the middle of the figure is.
     pub middle: [f64; 2],

@@ -52,6 +52,28 @@ impl Page {
 /// A drawing that depends only on the moment in the song.
 pub trait Scene: Sync {
     fn draw(&self, canvas: &Canvas, t: f64);
+
+    /// Everything that decides how it looks, in a few letters, so that what was found out about it can be used again. `None` if
+    /// nobody noted that.
+    fn print(&self) -> Option<&str> {
+        None
+    }
+}
+
+/// A drawing with its fingerprint.
+pub struct Known {
+    pub scene: Box<dyn Scene>,
+    pub print: String,
+}
+
+impl Scene for Known {
+    fn draw(&self, canvas: &Canvas, t: f64) {
+        self.scene.draw(canvas, t);
+    }
+
+    fn print(&self) -> Option<&str> {
+        Some(&self.print)
+    }
 }
 
 /// Something that changes slowly over the song.

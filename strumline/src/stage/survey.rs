@@ -2,7 +2,10 @@
 //! the light the figure gives, which fades slowly, how bright the scene has to be, and whether light touches the edges.
 use super::layout::Page;
 use crate::draw::Scene;
-use crate::video::{DRAFT, picture, workers};
+use crate::timing::sum;
+use crate::video::{DRAFT, picture_in, workers};
+use bytemuck::{Pod, Zeroable};
+use skia_safe::{IRect, Region, region::RegionOp};
 
 /// The light patches of a figure.
 pub const ACROSS: usize = 5;
@@ -32,6 +35,17 @@ pub struct Survey {
     pub ends: f32,
 }
 
+/// The numbers of a survey as they are kept in a file. The colours follow.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Head {
+    before: u64,
+    bright: Colours,
+    brightest: Colours,
+    sides: f32,
+    ends: f32,
+}
+
 /// What one moment tells.
 struct Moment {
     colours: Colours,
@@ -41,6 +55,32 @@ struct Moment {
 }
 
 impl Survey {
+    /// For a figure that nothing has to be known about.
+    pub fn none() -> Survey {
+        let dark = [[0.0; 3]; PATCHES];
+        Survey { colours: vec![dark], before: 0, bright: dark, brightest: dark, sides: 0.0, ends: 0.0 }
+    }
+
+    /// A checksum, the numbers and the colours.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let Survey { bright, brightest, sides, ends, .. } = *self;
+        let head = Head { before: self.before as u64, bright, brightest, sides, ends };
+        let rest = [bytemuck::bytes_of(&head), bytemuck::cast_slice(self.colours.as_flattened().as_flattened())].concat();
+        [&sum(&rest).to_le_bytes()[..], &rest].concat()
+    }
+
+    /// `None` if the bytes are not a whole survey.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Survey> {
+        let (check, rest) = bytes.split_first_chunk::<8>()?;
+        if u64::from_le_bytes(*check) != sum(rest) {
+            return None;
+        }
+        let (head, colours) = rest.split_at_checked(size_of::<Head>())?;
+        let Head { before, bright, brightest, sides, ends } = bytemuck::pod_read_unaligned(head);
+        let colours: Vec<Colours> = colours.chunks_exact(size_of::<Colours>()).map(bytemuck::pod_read_unaligned).collect();
+        (before < colours.len() as u64).then_some(Survey { colours, before: before as usize, bright, brightest, sides, ends })
+    }
+
     /// Finds the light of the figure from `margin` seconds before the song until `margin` after it. Everything else comes from
     /// the song itself. `page` and `plane`, the plane that lit the pictures of the scene, are both in units. Scenes that are
     /// drawn have no plane.
@@ -52,8 +92,17 @@ impl Survey {
         let large = plane.map(|p| Patches::new(width, height, page, p));
         let small = plane.map(|p| Patches::new(width / SMALLER, height / SMALLER, page, p));
         let linear: [f32; 256] = std::array::from_fn(|v| (v as f32 / 255.0).powf(2.2));
+        // Without a plane only the edges are looked at, so nothing else is drawn.
+        let edges = || {
+            let (w, h) = (width as i32, height as i32);
+            let within = SMALLER as i32;
+            let mut region = Region::from_rect(IRect::new(0, 0, w, h));
+            region.op_rect(IRect::new(within, within, w - within, h - within), RegionOp::Difference);
+            region
+        };
         let look = |i: usize| {
-            let pixels = picture(figure, (i as f64 - before as f64) / RATE, DRAFT);
+            let region = plane.is_none().then(edges);
+            let pixels = picture_in(figure, (i as f64 - before as f64) / RATE, DRAFT, region.as_ref());
             let less = shrink(&pixels, width, height);
             let (w, h) = (width / SMALLER, height / SMALLER);
             let light = |x: usize, y: usize| less[(y * w + x) * 4..][..3].iter().map(|v| linear[*v as usize]).fold(0.0, f32::max);

@@ -42,14 +42,33 @@ pub struct Timing {
 
 /// FNV-1a, as 16 hex digits.
 pub(crate) fn hash(bytes: &[u8]) -> String {
-    let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x100_0000_01b3));
-    format!("{hash:016x}")
+    format!("{:016x}", sum(bytes))
+}
+
+/// FNV-1a.
+pub(crate) fn sum(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x100_0000_01b3))
 }
 
 /// A hash of the whole file.
 pub fn fingerprint(path: &Path) -> Result<String> {
     let bytes = std::fs::read(path).with_context(|| format!("There is no file at {}", path.display()))?;
     Ok(hash(&bytes))
+}
+
+impl Timing {
+    /// A fingerprint of everything that was heard.
+    pub fn print(&self) -> String {
+        let mut bytes = serde_json::to_vec(self).expect("timings can be written");
+        bytes.extend_from_slice(bytemuck::cast_slice(&self.punch));
+        bytes.extend_from_slice(bytemuck::cast_slice(self.pitches.as_flattened()));
+        hash(&bytes)
+    }
+}
+
+/// A time as it is said, such as "1:05".
+pub fn said(t: f64) -> String {
+    format!("{}:{:02}", t as u64 / 60, t as u64 % 60)
 }
 
 /// A time as it is written in names, such as "1m05".

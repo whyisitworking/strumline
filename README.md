@@ -199,12 +199,17 @@ Options start with `--` and say what to do with the video.
 | Option | What it does |
 |---|---|
 | `--preview` | Play one song live in a window. Space pauses, the left and right arrows jump, and Escape closes |
+| `--at 1:10` | With `--preview`: start at this moment of the song. The figure and the title are as they are there in the video |
 | `--draft` | Half size and 30 fps, for a quick look |
 | `--still 0:50,1:10` | Save pictures of one song at these times instead of a video |
 | `--check` | Show what would be made, without drawing |
 | `--force` | Replace a video that is already there. Needed with `out=` and for several songs. The video of one song under its normal name is replaced without it |
 
 `strumline --help` lists the rest. Some of them, such as `--visual` and `--from`, do the same as a setting and cannot be used together with settings.
+
+The preview tells where it is, once a second and whenever it pauses or goes on: `Playing: 1:10 of 2:45` or `Paused: 1:12 of 2:45`. When another program reads this, each one is a line of its own.
+
+What strumline finds out about a figure before it draws a scene is kept in `~/.cache/strumline-light`, so that the same song and figure start sooner the next time. The folder grows to 50 MB at most, and can be deleted at any time.
 
 `strumline listen song.mp3` saves a copy of the song with a click on every strum, so you can hear what it found.
 

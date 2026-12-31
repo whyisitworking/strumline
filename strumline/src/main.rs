@@ -9,7 +9,7 @@ use strumline::bright::Bright;
 use strumline::circles::Circles;
 use strumline::clicks::add_clicks;
 use strumline::curl::Curl;
-use strumline::draw::{Page, Scene};
+use strumline::draw::{Known, Page, Scene};
 use strumline::fern::Fern;
 use strumline::film::Film;
 use strumline::flicker::LIMIT;
@@ -21,11 +21,11 @@ use strumline::look::Look;
 use strumline::loudness;
 use strumline::one_line::OneLine;
 use strumline::playlist::broken;
-use strumline::preview::play;
+use strumline::preview::{Song, play};
 use strumline::ring::Ring;
 use strumline::spectrum::RATE;
 use strumline::stage::{Place, Stage, layout};
-use strumline::timing::{Timing, beside, clock, listen};
+use strumline::timing::{Timing, beside, clock, listen, said};
 use strumline::title::{self, Title, Titled};
 use strumline::unfurl::Unfurl;
 use strumline::video::{DRAFT, FULL, SCENE, SOUND_RATE, Size, save, save_still};
@@ -51,6 +51,9 @@ struct Cli {
     /// Play it in a window instead of making a video
     #[arg(long, conflicts_with = "draft")]
     preview: bool,
+    /// Start the preview at this moment of the song, such as 1:10
+    #[arg(long, value_name = "TIME", requires = "preview")]
+    at: Option<String>,
     /// Save pictures of these moments of the song instead of a video, such as 0:50,1:10
     #[arg(long, value_name = "TIMES", conflicts_with = "preview", value_delimiter = ',')]
     still: Vec<String>,
@@ -421,14 +424,16 @@ fn page(wish: &Wish, size: Size) -> Page {
 }
 
 fn draw(visual: Visual, look: Look, timing: &Timing, page: Page, glow: f64) -> Result<Box<dyn Scene>> {
-    Ok(match visual {
+    let print = format!("{} {look:?} {} {page:?} {glow:?}", visual.name(), timing.print());
+    let scene: Box<dyn Scene> = match visual {
         Visual::Unfurl => Box::new(Unfurl::from_timing(timing, look).on(page).glowing(glow)),
         Visual::Curl => Box::new(Curl::from_timing(timing, look).on(page).glowing(glow)),
         Visual::OneLine => Box::new(OneLine::from_timing(timing, look)?.on(page).glowing(glow)),
         Visual::Fern => Box::new(Fern::from_timing(timing, look).on(page).glowing(glow)),
         Visual::Circles => Box::new(Circles::from_timing(timing, look).on(page).glowing(glow)),
         Visual::Ring => Box::new(Ring::from_timing(timing, look).on(page).glowing(glow)),
-    })
+    };
+    Ok(Box::new(Known { scene, print }))
 }
 
 /// The figure and every setting that changes the picture, for the name of the video.
@@ -457,16 +462,15 @@ fn label_of_video(asked: &Asked) -> String {
     place + &asked.shape
 }
 
-/// The moments to save as pictures, from the start of the part. Each comes with its name in the file.
-fn moments(times: &[String], part: &Part, end: f64) -> Result<Vec<(f64, String)>> {
+/// The moments to save as pictures or to start at, from the start of the part. Each comes with its name in the file.
+fn moments<'a>(times: impl IntoIterator<Item = &'a String>, part: &Part, end: f64) -> Result<Vec<(f64, String)>> {
     let moment = |time: &String| {
         let t = parse_time(time)?;
         let (from, to) = (part.from, part.from + end);
-        let said = |t: f64| format!("{}:{:02}", t as u64 / 60, t as u64 % 60);
         ensure!(t >= from && t < to, "{time} is not in the part that is used, which is from {} to {}.", said(from), said(to));
         Ok((t - from, clock(t)))
     };
-    times.iter().map(moment).collect()
+    times.into_iter().map(moment).collect()
 }
 
 #[derive(Subcommand)]
@@ -575,11 +579,12 @@ fn main() -> Result<()> {
     }
     let Asked { mut songs, size, hdr, shape, out } = asked;
     let wish = songs.remove(0);
-    for time in &cli.still {
+    for time in cli.still.iter().chain(&cli.at) {
         parse_time(time)?;
     }
     let (song, part, strums) = (&wish.song, wish.part, wish.strums.as_deref());
     let mut timing = hear(song, &part, strums, cli.hearing.listen_again)?;
+    let start = moments(&cli.at, &part, timing.end)?.first().map_or(0.0, |(t, _)| *t);
     let moments = moments(&cli.still, &part, timing.end)?;
     (timing.punch, timing.pitches) = loudness::hear(&decode(song, RATE, 1, &part)?);
     let visual = wish.visual.unwrap_or(Visual::Ring);
@@ -603,7 +608,8 @@ fn main() -> Result<()> {
     let film: Box<dyn Film> = if hdr { Box::new(Bright(film)) } else { film };
     if cli.preview {
         let title = format!("{} - {}", song.file_stem().unwrap_or_default().display(), visual.name());
-        return play(&*film, timing.end, size, &title, |rate| sound(song, &part, rate));
+        let played = Song { end: timing.end, start, before: part.from };
+        return play(&*film, &played, size, &title, |rate| sound(song, &part, rate));
     }
     let name = |ending: &str| beside(song, &part, strums, &format!("{label}{ending}"));
     if !moments.is_empty() {

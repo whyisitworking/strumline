@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Scenes start sooner, in the preview, stills and videos. The scene is unpacked while the figure is looked at, the star chart and the rain window look only at what they need, and what was found out about a figure is kept in `~/.cache/strumline-light` for the next time, up to 50 MB. The pictures are the same.
+- `--preview --at 1:10` starts the preview at that moment of the song, with the figure and the title as they are there in the video.
+- The preview tells where it is: `Playing: 1:10 of 2:45` once a second, and `Paused: 1:12 of 2:45`.
+
 ## 0.3.0 - 2026-12-31
 
 - Three settings for the mood, for one song or for each song of a playlist: `light` for how brightly the figure lights its scene, `haze` for how much mist there is, and `glow` for how much the figure brightens on each strum. At 1, or not written, everything looks as before.

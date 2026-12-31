@@ -3,6 +3,7 @@ mod desert;
 mod forest;
 pub mod gpu;
 mod hall;
+pub mod kept;
 mod lake;
 pub mod layout;
 mod noise;
@@ -74,10 +75,7 @@ pub struct Stage {
     backdrop: Box<dyn Backdrop>,
     /// Only scenes that were built in Blender have them.
     plates: Option<Plates>,
-    rules: Rules,
-    home: Home,
-    /// The plane that lit the pictures, in units. Drawn scenes have none.
-    plane: Option<[f64; 4]>,
+    basis: Basis,
     end: f64,
     size: Size,
     grain: f32,
@@ -104,6 +102,23 @@ pub struct Role<'a> {
     pub inside: f64,
     /// How much of it is seen, from 0 to 1.
     pub strength: f64,
+}
+
+/// What is known of a scene before anything of it is made.
+#[derive(Clone, Copy)]
+struct Basis {
+    rules: Rules,
+    home: Home,
+    /// The plane that lit the pictures, in units. Drawn scenes have none.
+    plane: Option<[f64; 4]>,
+}
+
+/// How to make a scene.
+struct Recipe {
+    basis: Basis,
+    files: Option<Files>,
+    horizon: f64,
+    prepare: Prepare,
 }
 
 /// What makes a scene look as it does, apart from its shader.
@@ -249,8 +264,17 @@ impl Tools {
 impl Stage {
     /// Makes `figure` ready to be drawn in a scene, until `end` and at `size`.
     pub fn new(place: Place, figure: Box<dyn Scene>, end: f64, size: Size, wish: Wish) -> Result<Stage> {
-        let mut stage = Stage::empty(place, end, size)?;
-        let actor = stage.actor(figure, end, 0.0, &wish);
+        let recipe = Recipe::of(place)?;
+        // Asked first, so that nobody waits for a survey that is of no use.
+        let gpu = Gpu::new()?;
+        // The survey keeps the processor busy, and the scene mostly ffmpeg and the graphics chip.
+        let (stage, survey) = std::thread::scope(|scope| {
+            let (basis, figure, wish) = (&recipe.basis, &*figure, &wish);
+            let survey = scope.spawn(move || basis.survey(figure, end, 0.0, wish, size));
+            (recipe.make(gpu, end, size), survey.join().expect("the figure could not be drawn"))
+        });
+        let mut stage = stage?;
+        let actor = stage.cast(figure, survey, &wish);
         stage.figures.push(actor);
         // One picture to try, because a picture needs more than the scene does.
         stage.draw(&stage.own(0.0), 0.0, size, false).with_context(|| too_large(size))?;
@@ -259,48 +283,21 @@ impl Stage {
 
     /// A scene without a figure yet, for a video that lasts until `end`.
     pub fn empty(place: Place, end: f64, size: Size) -> Result<Stage> {
-        let (scenery, rules, prepare): (_, _, Prepare) = match place {
-            Place::Hall => (Scenery::Built(hall::FILES), hall::RULES, prepare::<hall::Hall>),
-            Place::Forest => (Scenery::Built(forest::FILES), forest::RULES, prepare::<forest::Forest>),
-            Place::Lake => (Scenery::Built(lake::FILES), lake::RULES, prepare::<lake::Lake>),
-            Place::Desert => (Scenery::Built(desert::FILES), desert::RULES, prepare::<desert::Desert>),
-            Place::StarChart => (Scenery::Drawn(Home::STAR_CHART), star_chart::RULES, prepare::<star_chart::StarChart>),
-            Place::RainWindow => (Scenery::Drawn(Home::RAIN_WINDOW), rain_window::RULES, prepare::<rain_window::RainWindow>),
-        };
-        let (files, plane, horizon, home) = match scenery {
-            Scenery::Built(files) => {
-                let plane = files.plane()?;
-                let horizon = files.horizon()?;
-                (Some(files), Some(plane), horizon, Home::on_plane(plane))
-            }
-            Scenery::Drawn(home) => (None, None, 0.0, home),
-        };
-        let window = window(&home, size);
-        let site = Site { window, size, horizon };
-        // Asked first, so that nobody waits for a survey that is of no use.
-        let gpu = Gpu::new()?;
-        let made = gpu.careful(|| {
-            let tools = Tools::new(&gpu);
-            let plates = files.map(|files| Plates::new(&gpu, &tools, &files, &window, size)).transpose()?;
-            anyhow::Ok((tools, plates, prepare(&gpu, &site)?))
-        });
-        let (tools, plates, backdrop) = made.with_context(|| too_large(size))??;
-        let stage = Stage { gpu, tools, backdrop, plates, rules, home, plane, end, size, grain: GRAIN, figures: vec![] };
-        stage.draw(&[], 0.0, size, false).with_context(|| too_large(size))?;
-        Ok(stage)
+        Recipe::of(place)?.make(Gpu::new()?, end, size)
     }
 
     /// Looks at a figure from `margin` seconds before its song until `margin` after it.
     pub fn actor(&self, figure: Box<dyn Scene>, end: f64, margin: f64, wish: &Wish) -> Actor {
-        let window = window(&self.home, self.size);
-        let place = page(&self.home, wish, &window, self.size).in_units(&window);
-        let survey = Survey::around(&*figure, end, margin, &place, self.plane);
-        let moved = wish.size != 1.0 || wish.x.is_some() || wish.y.is_some();
+        let survey = self.basis.survey(&*figure, end, margin, wish, self.size);
+        self.cast(figure, survey, wish)
+    }
+
+    fn cast(&self, figure: Box<dyn Scene>, survey: Survey, wish: &Wish) -> Actor {
         let gain = self
             .plates
             .as_ref()
-            .map_or(0.0, |plates| gain(self.rules.light, plates.top(&survey.bright).max(plates.top(&survey.brightest) / BRIGHTEST)));
-        let soft = soft_edges(&self.rules, &survey, moved);
+            .map_or(0.0, |plates| gain(self.basis.rules.light, plates.top(&survey.bright).max(plates.top(&survey.brightest) / BRIGHTEST)));
+        let soft = soft_edges(&self.basis.rules, &survey, moved(wish));
         Actor { gain, soft, wish: *wish, figure, survey }
     }
 
@@ -321,7 +318,7 @@ impl Stage {
 
     /// Where the figures stand: between their own places, so that they stand together and move smoothly from one to the next.
     fn shared_page(&self, roles: &[Role], window: &Window, size: Size) -> Page {
-        let mean = |part: fn(&Page) -> f64| between(roles, |wish| part(&page(&self.home, wish, window, size)));
+        let mean = |part: fn(&Page) -> f64| between(roles, |wish| part(&page(&self.basis.home, wish, window, size)));
         Page { x: mean(|p| p.x), y: mean(|p| p.y), width: mean(|p| p.width) }
     }
 
@@ -333,6 +330,69 @@ impl Stage {
     fn push(&self, t: f64) -> f64 {
         let far = if self.end <= BREATH / 2.0 { t / self.end } else { (1.0 - (TAU * t / BREATH).cos()) / 2.0 };
         1.0 + PUSH * far
+    }
+}
+
+impl Recipe {
+    fn of(place: Place) -> Result<Recipe> {
+        let (scenery, rules, prepare): (_, _, Prepare) = match place {
+            Place::Hall => (Scenery::Built(hall::FILES), hall::RULES, prepare::<hall::Hall>),
+            Place::Forest => (Scenery::Built(forest::FILES), forest::RULES, prepare::<forest::Forest>),
+            Place::Lake => (Scenery::Built(lake::FILES), lake::RULES, prepare::<lake::Lake>),
+            Place::Desert => (Scenery::Built(desert::FILES), desert::RULES, prepare::<desert::Desert>),
+            Place::StarChart => (Scenery::Drawn(Home::STAR_CHART), star_chart::RULES, prepare::<star_chart::StarChart>),
+            Place::RainWindow => (Scenery::Drawn(Home::RAIN_WINDOW), rain_window::RULES, prepare::<rain_window::RainWindow>),
+        };
+        let (files, plane, horizon, home) = match scenery {
+            Scenery::Built(files) => {
+                let plane = files.plane()?;
+                let horizon = files.horizon()?;
+                (Some(files), Some(plane), horizon, Home::on_plane(plane))
+            }
+            Scenery::Drawn(home) => (None, None, 0.0, home),
+        };
+        Ok(Recipe { basis: Basis { rules, home, plane }, files, horizon, prepare })
+    }
+
+    fn make(&self, gpu: Gpu, end: f64, size: Size) -> Result<Stage> {
+        let window = window(&self.basis.home, size);
+        let site = Site { window, size, horizon: self.horizon };
+        let made = gpu.careful(|| {
+            let tools = Tools::new(&gpu);
+            let plates = self.files.as_ref().map(|files| Plates::new(&gpu, &tools, files, &window, size)).transpose()?;
+            anyhow::Ok((tools, plates, (self.prepare)(&gpu, &site)?))
+        });
+        let (tools, plates, backdrop) = made.with_context(|| too_large(size))??;
+        let stage = Stage { gpu, tools, backdrop, plates, basis: self.basis, end, size, grain: GRAIN, figures: vec![] };
+        stage.draw(&[], 0.0, size, false).with_context(|| too_large(size))?;
+        Ok(stage)
+    }
+}
+
+/// Whether the user wants the figure somewhere else.
+fn moved(wish: &Wish) -> bool {
+    wish.size != 1.0 || wish.x.is_some() || wish.y.is_some()
+}
+
+impl Basis {
+    /// Finds out about a figure what this scene has to know, unless that was kept from an earlier time.
+    fn survey(&self, figure: &dyn Scene, end: f64, margin: f64, wish: &Wish, size: Size) -> Survey {
+        // Drawn scenes only ask whether to make the edges of the figure soft.
+        if self.plane.is_none() && !self.rules.ask_edges(moved(wish)).contains(&true) {
+            return Survey::none();
+        }
+        let window = window(&self.home, size);
+        let page = page(&self.home, wish, &window, size).in_units(&window);
+        let place = self.plane.map(|plane| (page, plane));
+        let words = figure.print().map(|print| format!("{print} {end:?} {margin:?} {place:?}"));
+        kept::survey(words, || Survey::around(figure, end, margin, &page, self.plane))
+    }
+}
+
+impl Rules {
+    /// Whether light at the sides counts, and at the top and bottom.
+    fn ask_edges(&self, moved: bool) -> [bool; 2] {
+        [self.edge[0] < 0.1 && (moved || !self.framed), self.edge[1] < 0.1 && moved]
     }
 }
 
@@ -361,10 +421,11 @@ fn too_large(size: Size) -> String {
 /// A figure that is cut at the edges of its page gets soft edges there.
 fn soft_edges(rules: &Rules, survey: &Survey, moved: bool) -> [f32; 2] {
     let [mut across, mut down] = rules.edge;
-    if across < 0.1 && survey.sides > if across > 0.0 { 0.01 } else { 0.002 } && (moved || !rules.framed) {
+    let [sides, ends] = rules.ask_edges(moved);
+    if sides && survey.sides > if across > 0.0 { 0.01 } else { 0.002 } {
         across = 0.16;
     }
-    if down < 0.1 && survey.ends > 0.002 && moved {
+    if ends && survey.ends > 0.002 {
         down = 0.12;
     }
     [across, down]
@@ -389,7 +450,7 @@ impl Stage {
         let (w, h) = (size.width as u32, size.height as u32);
         // The light pictures were cut for one shape of frame.
         debug_assert!((self.size.width * size.height - self.size.height * size.width).abs() <= self.size.width.max(self.size.height) * 2);
-        let window = window(&self.home, size);
+        let window = window(&self.basis.home, size);
         let page = self.shared_page(roles, &window, size);
         let view = View {
             left: window.left as f32,
@@ -422,7 +483,10 @@ impl Stage {
             // The scene takes its own size from the figure, so without one it needs an empty picture.
             let mut figure =
                 if figures.is_empty() { frame.upload(w, h, &vec![0; w as usize * h as usize * 4]) } else { self.tools.dark.clone() };
-            let mut mix = Mix { faint: [self.rules.faint[0], self.rules.faint[1], self.rules.faint[2], 0.0], colours: Zeroable::zeroed() };
+            let mut mix = Mix {
+                faint: [self.basis.rules.faint[0], self.basis.rules.faint[1], self.basis.rules.faint[2], 0.0],
+                colours: Zeroable::zeroed(),
+            };
             for (role, pixels, colours) in &figures {
                 let actor = role.actor;
                 mix.add(colours, actor.gain * role.strength as f32 * view.mood[0]);

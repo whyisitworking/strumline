@@ -1,5 +1,5 @@
 mod common;
-use common::{Block, approved, average, difference, folder, gpu};
+use common::{Block, FIGURES, approved, average, difference, folder, gpu, names};
 use skia_safe::{Canvas, Color, Color4f, Paint, Rect};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
@@ -7,6 +7,7 @@ use strumline::draw::Scene;
 use strumline::film::Film;
 use strumline::painter::Painter;
 use strumline::preview::{fitting, window};
+use strumline::stage::kept::survey_in;
 use strumline::stage::layout::{Page, Wish};
 use strumline::stage::survey::{Survey, gain};
 use strumline::stage::{Actor, Place, Role, Stage};
@@ -543,4 +544,41 @@ fn every_scene_can_have_any_size() {
             scope.spawn(move || try_all(place));
         }
     });
+}
+
+#[test]
+fn edges_alone_tell_the_same_as_whole_pictures() {
+    let page = Page { x: HALL[0], y: HALL[1], width: HALL[2] };
+    for name in FIGURES {
+        let figure = approved(name);
+        let of = |plane| {
+            let survey = Survey::around(&*figure, 4.0, 0.0, &page, plane);
+            (survey.sides, survey.ends)
+        };
+        assert_eq!(of(None), of(Some(HALL)), "{name}");
+    }
+    let block = Block::new(0.0, 0.0, 30.0, 960.0);
+    assert!(Survey::around(&block, 0.5, 0.0, &page, None).sides > 0.9);
+}
+
+#[test]
+fn what_was_found_out_is_kept() {
+    let dir = folder("kept");
+    let bytes = |survey: Survey| survey.to_bytes();
+    let find = |x| move || survey(&Block::new(x, 100.0, x + 100.0, 200.0), 1.0);
+    let first = bytes(survey_in(&dir, "a", 1_000_000, find(50.0)));
+    assert_eq!(bytes(survey_in(&dir, "a", 1_000_000, || panic!("it was kept"))), first);
+    assert_ne!(bytes(survey_in(&dir, "b", 1_000_000, find(300.0))), first);
+    assert_eq!(names(&dir), ["a.light", "b.light"]);
+    // Half a file counts as none.
+    std::fs::write(dir.join("a.light"), &first[..first.len() / 2]).unwrap();
+    assert_eq!(bytes(survey_in(&dir, "a", 1_000_000, find(50.0))), first);
+    // And so does a changed one.
+    let mut changed = first.clone();
+    *changed.last_mut().unwrap() ^= 1;
+    std::fs::write(dir.join("a.light"), changed).unwrap();
+    assert_eq!(bytes(survey_in(&dir, "a", 1_000_000, find(50.0))), first);
+    // With room for one, the one used last stays.
+    survey_in(&dir, "c", first.len() as u64, find(50.0));
+    assert_eq!(names(&dir), ["c.light"]);
 }

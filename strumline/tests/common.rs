@@ -64,7 +64,10 @@ pub fn probe(video: &Path, entries: &str) -> String {
 
 /// Runs the tool in a folder. Gives whether it worked, what it printed and what it complained of.
 pub fn tool(dir: &Path, args: &[&str]) -> (bool, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_strumline")).current_dir(dir).args(args).output().unwrap();
+    // What is kept between runs goes where the tests are, and not to the user's own.
+    let caches = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("caches");
+    let mut strumline = Command::new(env!("CARGO_BIN_EXE_strumline"));
+    let out = strumline.current_dir(dir).args(args).env("XDG_CACHE_HOME", caches).output().unwrap();
     let text = |bytes| String::from_utf8(bytes).unwrap().trim().to_owned();
     (out.status.success(), text(out.stdout), text(out.stderr))
 }

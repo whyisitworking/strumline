@@ -67,6 +67,7 @@ strumline hdr=on fps=30 "Song.mp3" visual=ring scene=lake part=0:40-1:20 --draft
 | `--still 0:50,1:10` | Save pictures of these moments instead of a video, and look at them. Not with `hdr=on` |
 | `--draft` | Half size and 30 frames a second, for a quick look |
 | `--preview` | Play it live in a window, with sound. It runs until the user closes the window, so start it in the background, and only when the user wants it |
+| `--at 1:10` | With `--preview`: start at this moment of the song |
 
 `strumline --help` lists the rest. If something is written wrongly, the message says how to write it.
 

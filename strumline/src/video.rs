@@ -5,7 +5,7 @@ use crate::draw::{SHORT, Scene};
 use crate::film::Film;
 use crate::flicker::{Flicker, Watch, squares};
 use anyhow::{Context, Result, bail};
-use skia_safe::{AlphaType, ColorType, ImageInfo, surfaces};
+use skia_safe::{AlphaType, ColorType, ImageInfo, Region, surfaces};
 use std::fs::{File, TryLockError};
 use std::io::{Error, Write};
 use std::ops::Range;
@@ -30,10 +30,18 @@ pub const SOUND_RATE: u32 = 48_000;
 
 /// One picture, in the size of the page that the figure is on or any other of that shape. It comes as rows of blue, green, red and an unused byte.
 pub fn picture(scene: &(impl Scene + ?Sized), t: f64, size: Size) -> Vec<u8> {
+    picture_in(scene, t, size, None)
+}
+
+/// The same, but only these pixels are drawn if `region` is given. The others stay black.
+pub fn picture_in(scene: &(impl Scene + ?Sized), t: f64, size: Size, region: Option<&Region>) -> Vec<u8> {
     let row = size.width as usize * 4;
     let mut pixels = vec![0; row * size.height as usize];
     let info = ImageInfo::new((size.width, size.height), ColorType::BGRA8888, AlphaType::Premul, None);
     let mut surface = surfaces::wrap_pixels(&info, &mut pixels, row, None).expect("the buffer has the right size");
+    if let Some(region) = region {
+        surface.canvas().clip_region(region, None);
+    }
     let scale = size.width.min(size.height) as f32 / SHORT as f32;
     surface.canvas().scale((scale, scale));
     scene.draw(surface.canvas(), t);

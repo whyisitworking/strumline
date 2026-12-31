@@ -34,7 +34,19 @@ Things that work well enough for now and should be fixed later. Saving videos co
 - **Fix:** light the scene at the size of the picture. Saved videos must stay the same: there both sizes are equal already.
 
 ### 4. Speed was never measured on a quiet Mac
-- **Missing:** the six approved pairs in the preview window, and how long the pass before drawing (`survey.rs`) takes. On a very busy Mac the window took about 55 s to open.
+- **Missing:** the six approved pairs in the preview window.
+- **Measured on 31 December 2026**, on a quiet M5 with a song of 179 s: one still in each scene, in seconds. "Again" is with what the pass before drawing (`survey.rs`) found out kept from the first time. That pass is most of the first start, and longest for the fern.
+
+  | Scene and figure | 0.3.0 | First time | Again |
+  |---|---|---|---|
+  | lake, ring | 5.1 | 4.2 | 1.7 |
+  | hall, ring | 5.4 | 4.3 | 1.8 |
+  | forest, ring | 5.7 | 4.6 | 2.4 |
+  | desert, ring | 5.3 | 4.5 | 1.8 |
+  | desert, fern | 11.1 | 10.2 | 1.8 |
+  | star-chart, ring | 3.6 | 1.9 | 0.7 |
+  | star-chart, curl | 4.4 | 3.0 | 0.7 |
+  | rain-window, ring | 3.6 | 0.6 | 0.6 |
 - **Fix:** run the benchmarks when nobody is using the Mac. Ask first.
 
 ### 5. Thin lines of the star chart may shimmer in a small window
