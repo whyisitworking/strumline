@@ -18,9 +18,11 @@ strumline listens to a song, finds the strums, and draws a figure that moves and
 - **Six figures, in their own colours, ten palettes or colours of your own**
 - **Six scenes** that the figure really lights, from a mountain lake to a star chart
 - **Any shape** for Shorts, Reels or YouTube, up to 3840 pixels a side, at 60 fps
-- **Several songs in one video**, with a smooth change from each to the next
+- **Your own mood**: how brightly the figure lights its scene, how much mist there is, and how strongly it glows on each strum
+- **Several songs in one video**, each in its own scene if you like, with a smooth change from each to the next
+- **Titles** that show the name of each song as it starts
 - **HDR**, for lines that shine brighter than white
-- **A live preview** that plays the figure with its song before you save anything
+- **A live preview** that plays the figure with its song, in its scene, before you save anything
 
 ## Install
 
@@ -98,7 +100,9 @@ Choose one with `scene=`. Any figure works in any scene.
 | **`rain-window`** | **`desert`** | **`star-chart`** |
 | <img src="docs/images/rain-window.jpg" width="270" alt="Raindrops on a window over a city"> | <img src="docs/images/desert.jpg" width="270" alt="Dunes under the Milky Way"> | <img src="docs/images/star-chart.jpg" width="270" alt="Gold ink on a dark star chart"> |
 
-`size=1.2` makes the figure larger, and `x=0.4 y=0.5` moves its middle. `light=0.6` makes the scene darker, and `haze=1.5` mistier.
+`size=1.2` makes the figure larger, and `x=0.4 y=0.5` moves its middle. `light=0.6` makes the scene darker, and `haze=1.5` mistier. `glow=0.5` calms how much the figure brightens on each strum.
+
+In wide videos, large figures such as the fern reach across the scene and fade towards the sides. In the hall, the window frames them.
 
 You cannot add your own scenes for now.
 
@@ -109,7 +113,7 @@ strumline hdr=on song.mp3 visual=ring scene=lake             # save song-ring-la
 strumline hdr=on song.mp3 visual=ring scene=lake --preview   # play it live, on a screen with HDR
 ```
 
-`hdr=on` stands before the song. The bright cores of the lines then shine up to about five times as bright as white, and keep their colour. The video is HDR10: H.265 with 10 bits. Without `hdr=on`, videos are made for every screen.
+`hdr=on` stands before the song. The bright cores of the lines then shine up to about five times as bright as white, and keep their colour. The video is HDR10: H.265 with 10 bits. Without `hdr=on`, videos are H.264, which plays everywhere. `--still` cannot save HDR pictures.
 
 ## Several songs in one video
 
@@ -144,7 +148,7 @@ scene=lake
 
 Then run `strumline "Night songs.playlist" --force`, where `--force` replaces the old video. Only the parts that changed are drawn again. In a scene, these are also all parts after a song that now starts sooner or later, for example because the scene changes before it. If you stop a run, the same command continues it.
 
-Add `--check` to see the times, figures and colours without drawing. Finished pieces are kept in a folder ending in `.parts`, which you can delete at any time.
+Add `--check` to see the times, figures and colours without drawing. Finished pieces are kept in a [folder](#files) ending in `.parts`.
 
 ## Titles
 
@@ -152,6 +156,8 @@ Add `--check` to see the times, figures and colours without drawing. Finished pi
 strumline song.mp3 visual=ring scene=lake title="Porch Light"
 strumline filename=on scene=lake "Song A.wav" "Song B.wav" title="Another name"
 ```
+
+<img src="docs/images/title.jpg" width="560" alt="The title Porch Light in small letters at the bottom left of the lake scene">
 
 `title=` shows a line of text as the song starts, exactly as you write it. With `filename=on`, each song without a title shows the name of its file, without the ending. The title fades in when the change into the song is over, or after a second in the first song, and is gone about 7 seconds later. It stands small at the bottom left, in the palest colour of the song's palette, or a soft white where the figure keeps its own colours.
 
@@ -166,7 +172,7 @@ Settings describe the video, and are written `name=value`. With one song, those 
 | `visual=fern` | The [figure](#figures) |
 | `colour=ember` | A [palette or your own colours](#colours). `colour=original` keeps the figure's own |
 | `scene=lake` | The [scene](#scenes). With several songs, before the first it is for all of them |
-| `size=1.2` | In a scene, how large the figure is. 1 is normal. In wide videos large figures fade towards the sides; in tall ones, and in the hall, they end at the sides of a tall page |
+| `size=1.2` | In a scene, how large the figure is. 1 is normal. In tall and square videos, large figures end at the sides of a tall page |
 | `x=0.4 y=0.5` | In a scene, where the middle of the figure is: 0 is the left or top edge, 1 the right or bottom |
 | `light=0.6` | In a scene, how brightly the figure lights it, from 0.3 to 2. 1 is normal. The figure itself stays as bright as it is |
 | `haze=1.5` | In a scene, how much mist there is, from 0 for clear air to 2. 1 is normal. The star chart has none |
@@ -201,7 +207,7 @@ Options start with `--` and say what to do with the video.
 | `--preview` | Play one song live in a window. Space pauses, the left and right arrows jump, and Escape closes |
 | `--at 1:10` | With `--preview`: start at this moment of the song. The figure and the title are as they are there in the video |
 | `--draft` | Half size and 30 fps, for a quick look |
-| `--still 0:50,1:10` | Save pictures of one song at these times instead of a video |
+| `--still 0:50,1:10` | Save pictures of one song at these times instead of a video. Not with `hdr=on` |
 | `--check` | Show what would be made, without drawing |
 | `--force` | Replace a video that is already there. Needed with `out=` and for several songs. The video of one song under its normal name is replaced without it |
 
@@ -209,15 +215,28 @@ Options start with `--` and say what to do with the video.
 
 The preview tells where it is, once a second and whenever it pauses or goes on: `Playing: 1:10 of 2:45` or `Paused: 1:12 of 2:45`. When another program reads this, each one is a line of its own.
 
-What strumline finds out about a figure before it draws a scene is kept in `~/.cache/strumline-light`, so that the same song and figure start sooner the next time. The folder grows to 50 MB at most, and can be deleted at any time.
-
 `strumline listen song.mp3` saves a copy of the song with a click on every strum, so you can hear what it found.
+
+## Files
+
+Videos and pictures are saved next to the song, unless `out=` says otherwise. strumline also keeps these, so that the next run starts sooner:
+
+| File | What it is |
+|---|---|
+| `song.timing.json` | The strums it found, next to the song |
+| `Night songs.parts` | The finished pieces of a [video with several songs](#several-songs-in-one-video), next to the songs |
+| `~/.cache/strumline-light` | How each figure lights a scene, 50 MB at most |
+
+You can delete them at any time, and strumline makes them again when it needs them. Changes you made to a timing file by hand are lost with it.
+
+Videos in a scene are large, because the video chip of the Mac encodes them. In a test with the ring in the lake, a minute at 1920 × 1080 took about 380 MB, and a minute of the ring on black at 1080 × 1920 about 65 MB. `--draft` is much smaller.
 
 ## How it works
 
 1. **Listen.** strumline finds the beat, the strums and how hard the sound hits, and saves the timings next to the song.
 2. **Draw.** Each figure is a curve worked out from those timings and drawn with [Skia](https://skia.org).
 3. **Light.** The 3D scenes were photographed 40 times in Blender, each time lit by a different patch of the figure. For every frame, strumline adds those pictures in the figure's current colours on the graphics chip, so the light on the water or the trees really comes from the music.
+4. **Save.** The video chip of the Mac encodes scenes and HDR videos. Ordinary videos on black are encoded by the processor, which keeps their soft glows smoother.
 
 The rainy window and the star chart are not photographed: strumline draws them itself.
 
@@ -226,7 +245,7 @@ In a scene, strumline also measures flicker, and tells you if too much of the pi
 ## Uninstall
 
 ```bash
-rm -rf ~/.local/bin/strumline ~/.claude/skills/strumline ~/.agents/skills/strumline ~/.cache/strumline ~/.cache/strumline-replaced
+rm -rf ~/.local/bin/strumline ~/.claude/skills/strumline ~/.agents/skills/strumline ~/.cache/strumline ~/.cache/strumline-light ~/.cache/strumline-replaced
 ```
 
 If the installer added this line to `~/.zshrc` or `~/.bash_profile`, you can delete it too, unless other programs in `~/.local/bin` need it:
