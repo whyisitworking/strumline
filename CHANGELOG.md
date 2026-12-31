@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 - 2026-12-31
 
 - Three settings for the mood, for one song or for each song of a playlist: `light` for how brightly the figure lights its scene, `haze` for how much mist there is, and `glow` for how much the figure brightens on each strum. At 1, or not written, everything looks as before.
 - Each song of a playlist can have its own scene: `strumline "Song A.wav" scene=lake "Song B.wav" scene=forest`. One place fades slowly into the other, together with its figure, over 14.5 seconds. The picture gets darker while they mix.
