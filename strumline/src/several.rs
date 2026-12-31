@@ -26,7 +26,7 @@ use strumline::timing::{Timing, beside, fingerprint, listen};
 use strumline::title::{Title, Titled, times};
 use strumline::video::{SOUND_RATE, Size, Undrawn, catch_stop, draw_pictures, stopped};
 
-/// Seconds of picture that a figure is looked at before and after its song: 5, or more where its half of a join is longer.
+/// Seconds of picture that a figure is looked at before and after its song: 5, or more where more of a join lies there.
 fn margin(timeline: &Timeline, song: usize) -> f64 {
     let slot = &timeline.slots[song];
     let after = timeline.slots.get(song + 1).map_or(0, |next| next.join - slot.after);

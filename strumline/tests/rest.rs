@@ -60,7 +60,8 @@ fn before_the_start_and_after_the_end_nothing_jumps() {
         // From the last frame of the song to 5 s after it.
         let after = fastest(frames(scene, END - FRAME, 302));
         // Up to the last picture before the start: the first strum may strike.
-        let before = fastest(frames(scene, -5.0, 300));
+        // With the longest join, a figure is seen from 14.5 s before its song.
+        let before = fastest(frames(scene, -15.0, 900));
         println!("{name}: at most {inside:.3} between frames inside, {before:.3} before, {after:.3} after");
         // The fern's last wave runs on while its light slows down, a hair faster than any wave in the song.
         assert!(before <= inside && after <= inside * 1.05, "{name}: {before} before, {after} after, {inside} inside");
@@ -82,7 +83,7 @@ fn the_end_is_no_blink() {
 fn before_the_start_it_is_no_brighter_than_at_the_start() {
     every_figure(false, |name, scene| {
         let start = average(&picture(scene, 0.0, DRAFT));
-        let most = (0..=50).map(|i| average(&picture(scene, -5.0 + i as f64 * 0.099, DRAFT))).fold(0.0, f64::max);
+        let most = (0..=100).map(|i| average(&picture(scene, -15.0 + i as f64 * 0.1499, DRAFT))).fold(0.0, f64::max);
         println!("{name}: light {most:.3} before, {start:.3} at the start");
         assert!(most <= start * 1.01, "{name}: {most} before, {start} at the start");
         assert!(most > 0.05, "{name} is black before the start: {most}");

@@ -258,16 +258,16 @@ fn a_change_of_scene_fades_from_one_place_to_the_other() {
     let timeline = change_of_scene();
     let both = InScenes { timeline: &timeline, scenes: vec![(&hall, vec![(0, &first[0])]), (&chart, vec![(1, &second[0])])] };
     assert!(both.has_grain());
-    let alone = |song: usize, t: f64, strength: f64| {
+    let alone = |song: usize, t: f64| {
         let (stage, actor) = if song == 0 { (&hall, &first[0]) } else { (&chart, &second[0]) };
-        (stage, [Role { actor, inside: timeline.inside(song, t), strength }])
+        (stage, [Role { actor, inside: timeline.inside(song, t), strength: 1.0 }])
     };
     let picture = |song: usize, t: f64| {
-        let (stage, role) = alone(song, t, 1.0);
+        let (stage, role) = alone(song, t);
         stage.with(&role, t, SMALL).unwrap()
     };
     let light = |song: usize, t: f64| {
-        let (stage, role) = alone(song, t, 1.0);
+        let (stage, role) = alone(song, t);
         stage.light_with(&role, t, SMALL).unwrap()
     };
 
@@ -277,7 +277,8 @@ fn a_change_of_scene_fades_from_one_place_to_the_other() {
         assert!(both.picture(t, SMALL).unwrap() == picture(song, t), "picture {number}");
         assert!(both.light(t, SMALL).unwrap() == light(song, t), "picture {number} in HDR");
     }
-    // At the last picture less than a thousandth of the light before is left, and little of the new light is missing. In HDR that can be seen beside the brightest lines.
+    // At the last picture less than a thousandth of the light before is left, and little of the new light is missing. In HDR that
+    // can be seen beside the brightest lines.
     let last = 134.0 / 30.0;
     assert!(furthest(&both.picture(last, SMALL).unwrap(), &picture(1, last)) <= 1);
     let [ours, new, old] = [both.light(last, SMALL).unwrap(), light(1, last), light(0, last)].map(|picture| bright(&picture));
@@ -328,9 +329,9 @@ fn a_change_of_scene_has_no_jump() {
         let most = steps.iter().copied().fold(0.0, f64::max);
         println!("{name}: at most {most:.5} from one picture to the next, usually {usual:.5}, and {all:.4} in all");
         assert!(all > 0.01, "{name}: {all}");
-        // Both scenes fade over 87 pictures, with their figures, and get darker and lighter meanwhile: together at most 2.5 times as
-        // fast as a straight line.
-        assert!(most <= usual + light * 2.5 * 2.0 / 87.0, "{name}: {most}");
+        // Both scenes fade over 87 pictures, with their figures, and get darker and lighter meanwhile: together at most 1.7 times as
+        // fast as two straight lines.
+        assert!(most <= usual + light * 1.7 * 2.0 / 87.0, "{name}: {most}");
     }
 }
 

@@ -18,6 +18,8 @@ Things that work well enough for now and should be fixed later. Saving videos co
 | 9 | Strums are counted for `one-line` before close ones are joined | Yes, the video can stop | 30 December 2026 |
 | 11 | A real lack of graphics memory was never tried | Only when it happens | 31 December 2026 |
 | 12 | Two loud whole songs can be too loud together where the scene changes | Yes, their sound | 31 December 2026 |
+| 13 | The ring can flicker well over the limit in the desert | Yes, some songs | 31 December 2026 |
+| 14 | Titles are only in Latin letters | Yes, a title in other letters is refused | 31 December 2026 |
 
 ### 2. Scenes are heavy at the full size of a laptop screen
 - **Where:** `strumline/src/stage/`.
@@ -69,6 +71,17 @@ Things that work well enough for now and should be fixed later. Saving videos co
 - **Where:** `write_sound` in `strumline/src/several.rs` adds the end of one song to the start of the next, for 1.5 s normally. Songs cut with `part=` fade there, whole songs do not.
 - **Matters when:** a whole song is still loud at its very end and the next one starts loud. The sum can go over the loudest a file can hold, and crackle. Not heard so far. In the 12 songs of Side B it cannot happen: the loudest end and the loudest start together reach under half of what fits.
 - **Fix:** turn both down only as far as needed while they overlap. Do not fade whole songs there: the user decided on 31 December 2026 that they stay as recorded.
+
+### 13. The ring can flicker well over the limit in the desert
+- **Where:** `visual=ring` with `scene=desert`, where the ring lights nearly the whole ground.
+- **Seen:** 5.6% in "Foggy Pier After Dusk" in `violet`, in the trial with 11 songs of Side B. The limit is 2%. Version 0.2.0 has the same ring and desert. `glow=0.5` only brings it to 4.2%, but `light=0.5` to 0.9%, and `unfurl` in place of the ring gives 0.2%.
+- **Matters when:** `strumline` picks the figures itself, so a playlist can get this pair. The program prints "TOO MUCH" with the time.
+- **Fix:** soften how fast the light of the ring rises and falls in the desert, or do not pick the ring there. Both change how videos look, so ask first.
+
+### 14. Titles are only in Latin letters
+- **Where:** `set` in `strumline/src/title.rs`, the only function that knows the font.
+- **Decided:** the user wants Latin letters for now, and Indian scripts to be easy to add.
+- **Fix:** add the fonts, and let `set` choose one by the letters. `harfrust` already joins letters as such scripts need.
 
 ## Fixed
 
