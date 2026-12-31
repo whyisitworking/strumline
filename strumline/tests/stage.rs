@@ -346,6 +346,31 @@ fn the_water_moves_smoothly() {
 }
 
 #[test]
+fn every_scene_moves_as_smoothly_after_three_hours() {
+    if gpu().is_none() {
+        return;
+    }
+    let size = Size { width: 640, height: 360, fps: 60 };
+    let end = 3.0 * 3600.0 + 60.0;
+    for place in Place::ALL {
+        // Grain is far stronger than what moves here.
+        let stage = Stage::empty(place, end, size).unwrap().without_grain();
+        // How much each picture differs from the one before, early and late.
+        let steps = [100.0, 3.0 * 3600.0].map(|from| {
+            let pictures: Vec<Vec<u8>> = (0..=12).map(|i| stage.with(&[], from + i as f64 / 60.0, size).unwrap()).collect();
+            pictures.windows(2).map(|two| difference(&two[0], &two[1])).collect::<Vec<f64>>()
+        });
+        let [early, late] = steps.map(|steps| {
+            let mean = steps.iter().sum::<f64>() / steps.len() as f64;
+            (mean, steps.iter().copied().fold(0.0, f64::max))
+        });
+        println!("{place:?}: {:.4}, at most {:.4}, and after three hours {:.4}, at most {:.4}", early.0, early.1, late.0, late.1);
+        assert!(late.0 > early.0 * 0.5 && late.0 < early.0 * 2.0 + 0.01, "{place:?} moves differently: {early:?} {late:?}");
+        assert!(late.1 < late.0 * 2.0 + 0.005, "{place:?} jumps: {late:?}");
+    }
+}
+
+#[test]
 fn order_does_not_matter() {
     if gpu().is_none() {
         return;
