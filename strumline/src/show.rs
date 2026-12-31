@@ -1,11 +1,12 @@
 //! Several figures over the time of one video. Each is seen as much as the timeline says.
 use crate::bright::{VALUES, half, light};
 use crate::draw::Scene;
-use crate::film::Film;
-use crate::stage::{Actor, Role, Stage};
+use crate::film::{Film, Shot};
+use crate::stage::gpu::Out;
+use crate::stage::{Actor, Part, Role, Stage, shot, together};
 use crate::timeline::Timeline;
-use crate::video::{Size, picture};
-use anyhow::Result;
+use crate::video::{Size, Undrawn, picture};
+use anyhow::{Context, Result};
 
 /// How much of the light is gone in the middle of a change between two scenes.
 pub const DARKER: f64 = 0.8;
@@ -24,9 +25,6 @@ pub struct InScenes<'a> {
     /// Each scene once, with its figures. Each of those comes with the number of its song.
     pub scenes: Vec<(&'a Stage, Vec<(usize, &'a Actor)>)>,
 }
-
-/// A scene at a moment, with the figures in it, and how much of the scene is seen.
-type Seen<'a> = (&'a Stage, Vec<Role<'a>>, f64);
 
 /// The songs that are seen at a moment: what stands for each, how much of it is seen, and how far into its song that is.
 fn seen<'a, T: Copy>(timeline: &'a Timeline, songs: &'a [(usize, T)], t: f64) -> impl Iterator<Item = (T, f64, f64)> + 'a {
@@ -65,7 +63,7 @@ impl Film for OnBlack<'_> {
 }
 
 impl InScenes<'_> {
-    fn seen(&self, t: f64) -> Vec<Seen<'_>> {
+    fn seen(&self, t: f64) -> Vec<Part<'_>> {
         let share = |actors: &[(usize, &Actor)]| actors.iter().map(|(song, _)| self.timeline.strength(*song, t)).sum::<f64>();
         let changes = self.scenes.iter().filter(|(_, actors)| share(actors) > 0.0).count() > 1;
         let mut scenes = Vec::new();
@@ -81,7 +79,7 @@ impl InScenes<'_> {
                 let share = share(actors);
                 // The shares of both scenes are 1 together, so the light left is the same for both.
                 let left = 1.0 - DARKER * 4.0 * share * (1.0 - share);
-                scenes.push((*stage, roles, if changes { share * left } else { 1.0 }));
+                scenes.push(Part { stage, roles, share: if changes { share * left } else { 1.0 } });
             }
         }
         scenes
@@ -90,26 +88,15 @@ impl InScenes<'_> {
 
 impl Film for InScenes<'_> {
     fn picture(&self, t: f64, size: Size) -> Result<Vec<u8>> {
-        let mut scenes = self.seen(t).into_iter();
-        let (stage, roles, mut under) = scenes.next().expect("a scene is seen at every moment");
-        let mut sum = stage.with(&roles, t, size)?;
-        for (stage, roles, over) in scenes {
-            add(&mut sum, under, &stage.with(&roles, t, size)?, over);
-            under = 1.0;
-        }
-        Ok(sum)
+        together(&self.seen(t), t, size, Out::Bytes).context(Undrawn)
     }
 
     fn light(&self, t: f64, size: Size) -> Result<Vec<u16>> {
-        let scenes = self.seen(t);
-        if let [(stage, roles, _)] = &scenes[..] {
-            return stage.light_with(roles, t, size);
-        }
-        let mut sum = vec![0f32; size.width as usize * size.height as usize * 4];
-        for (stage, roles, share) in &scenes {
-            add_light(&mut sum, &stage.light_with(roles, t, size)?, *share);
-        }
-        Ok(on_screen(&sum))
+        Ok(bytemuck::pod_collect_to_vec(&together(&self.seen(t), t, size, Out::Light).context(Undrawn)?))
+    }
+
+    fn shot(&self, t: f64, size: Size) -> Result<Shot> {
+        shot(&self.seen(t), t, size)
     }
 
     fn has_grain(&self) -> bool {

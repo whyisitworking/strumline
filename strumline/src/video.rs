@@ -1,6 +1,5 @@
 //! Pictures and sound in, a finished MP4 out.
 use crate::audio::{Leftover, complaints, file_url, start};
-use crate::bright::{encoded, ordinary};
 use crate::draw::{SHORT, Scene};
 use crate::film::Film;
 use crate::flicker::{Flicker, Watch, squares};
@@ -271,8 +270,7 @@ fn write(
                     for i in (w..frames).step_by(workers) {
                         let t = (first + i) as f64 / size.fps as f64;
                         let drawn = if bright {
-                            // Flicker is that of an ordinary screen: its limit was made for that.
-                            film.light(t, size).map(|light| (encoded(&light), squares(&ordinary(&light), size)))
+                            film.shot(t, size).map(|shot| (shot.pixels, shot.squares))
                         } else {
                             film.picture(t, size).map(|picture| {
                                 let light = squares(&picture, size);

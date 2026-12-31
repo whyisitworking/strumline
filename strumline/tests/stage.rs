@@ -7,6 +7,7 @@ use strumline::draw::Scene;
 use strumline::film::Film;
 use strumline::painter::Painter;
 use strumline::preview::{fitting, window};
+use strumline::stage::gpu::Out;
 use strumline::stage::layout::{Page, Wish};
 use strumline::stage::survey::{Survey, gain};
 use strumline::stage::{Actor, Place, Role, Stage};
@@ -32,7 +33,7 @@ fn a_shader_fills_a_picture() {
     for (width, height) in [(1920, 1080), (1082, 1922), (3840, 2160)] {
         let size = size(width, height);
         let picture = gpu
-            .frame(size, false, |frame| {
+            .frame(size, Out::Bytes, |frame| {
                 let all = frame.texture(width as u32, height as u32);
                 frame.run(&fill, &[1.0f32, 0.5, 0.0, 1.0], &[], &all);
                 frame.show(&all);
@@ -54,7 +55,7 @@ fn many_threads_get_their_own_pictures() {
                 for number in 0..20u8 {
                     let grey = thread * 20 + number;
                     let picture = gpu
-                        .frame(size(640, 360), false, |frame| {
+                        .frame(size(640, 360), Out::Bytes, |frame| {
                             let all = frame.texture(640, 360);
                             frame.run(fill, &[grey as f32 / 255.0; 4], &[], &all);
                             frame.show(&all);
@@ -73,7 +74,7 @@ fn what_the_graphics_chip_refuses_is_an_error_and_not_the_end() {
     let fill = gpu.shader("fill", FILL);
     let size = size(640, 360);
     let draw = |wide: u32| {
-        gpu.frame(size, false, |frame| {
+        gpu.frame(size, Out::Bytes, |frame| {
             let _ = frame.texture(wide, 360);
             let all = frame.texture(640, 360);
             frame.run(&fill, &[1.0f32; 4], &[], &all);

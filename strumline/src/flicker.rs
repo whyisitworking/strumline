@@ -17,28 +17,49 @@ pub struct Flicker {
     pub at: f64,
 }
 
+/// How many squares lie side by side.
+pub fn across(size: Size) -> usize {
+    ((SQUARES * size.width as f64 / size.height as f64).sqrt().round() as usize).clamp(1, size.width as usize)
+}
+
 /// The relative brightness of each square of a picture.
 pub fn squares(picture: &[u8], size: Size) -> Vec<f32> {
-    let (width, height) = (size.width as usize, size.height as usize);
-    let across = ((SQUARES * width as f64 / height as f64).sqrt().round() as usize).clamp(1, width);
-    let down = ((SQUARES / across as f64).round() as usize).clamp(1, height);
-    let mut sums = vec![[0u32; 3]; across * down];
+    let (width, across) = (size.width as usize, across(size));
     let edges: Vec<usize> = (0..=across).map(|x| x * width / across).collect();
-    for (y, row) in picture.chunks_exact(width * 4).enumerate() {
-        let line = &mut sums[((y * down + down - 1) / height).min(down - 1) * across..][..across];
-        for (sum, edge) in line.iter_mut().zip(edges.windows(2)) {
+    let mut rows = Vec::with_capacity(across * size.height as usize);
+    for row in picture.chunks_exact(width * 4) {
+        for edge in edges.windows(2) {
+            let mut sum = [0u32; 3];
             for pixel in row[edge[0] * 4..edge[1] * 4].chunks_exact(4) {
                 for c in 0..3 {
                     sum[c] += pixel[c] as u32;
                 }
             }
+            rows.push(sum);
         }
     }
-    let rows = |square: usize| (0..height).filter(|y| ((y * down + down - 1) / height).min(down - 1) == square).count();
-    let high: Vec<usize> = (0..down).map(rows).collect();
+    brightness(&rows, size)
+}
+
+/// The same from the sums of the blue, green and red bytes in each row of pixels of each square, row by row.
+pub fn brightness(rows: &[[u32; 3]], size: Size) -> Vec<f32> {
+    let (width, height, across) = (size.width as usize, size.height as usize, across(size));
+    let down = ((SQUARES / across as f64).round() as usize).clamp(1, height);
+    let square = |y: usize| ((y * down + down - 1) / height).min(down - 1);
+    let mut sums = vec![[0u32; 3]; across * down];
+    let mut high = vec![0; down];
+    for (y, row) in rows.chunks_exact(across).enumerate() {
+        high[square(y)] += 1;
+        for (sum, part) in sums[square(y) * across..].iter_mut().zip(row) {
+            for c in 0..3 {
+                sum[c] += part[c];
+            }
+        }
+    }
     let linear = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
     let light = |(i, sum): (usize, &[u32; 3])| {
-        let pixels = high[i / across] * (edges[i % across + 1] - edges[i % across]);
+        let x = i % across;
+        let pixels: usize = high[i / across] * ((x + 1) * width / across - x * width / across);
         let [blue, green, red] = sum.map(|s| linear(s as f32 / (pixels.max(1) as f32 * 255.0)));
         0.2126 * red + 0.7152 * green + 0.0722 * blue
     };

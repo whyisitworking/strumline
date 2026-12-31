@@ -2,8 +2,8 @@
 use crate::video::Size;
 use anyhow::{Context, Result, bail, ensure};
 use bytemuck::NoUninit;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, Weak};
 use wgpu::{BindGroupDescriptor, BindGroupEntry, BindingResource, BufferUsages, TextureFormat, TextureUsages};
 
 const NONE: &str = "This Mac has no graphics chip that strumline can use for scenes. Figures on black still work.";
@@ -16,6 +16,8 @@ pub struct Gpu {
     queue: wgpu::Queue,
     show: Shader,
     show_light: Shader,
+    video: Shader,
+    sums: Shader,
     stamp: Shader,
     /// Working textures that no picture is using now.
     spare: Mutex<Vec<Desk>>,
@@ -42,6 +44,28 @@ struct Desk {
     result: Option<[wgpu::Buffer; 2]>,
 }
 
+/// What becomes of a finished picture.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Out {
+    /// Bytes for blue, green, red and an unused one.
+    Bytes,
+    /// Light brighter than white, in 16-bit floats.
+    Light,
+    /// What an HDR video needs, see `video.wgsl`. Behind it are the sums of `sums.wgsl`, for so many squares side by side.
+    Video { across: u32 },
+}
+
+impl Out {
+    fn length(self, size: Size) -> u64 {
+        let (width, height) = (size.width as u64, size.height as u64);
+        match self {
+            Out::Bytes => width * height * 4,
+            Out::Light => width * height * 8,
+            Out::Video { across } => width * height * 6 + across as u64 * height * 12,
+        }
+    }
+}
+
 /// A shader with all that it reads and writes, and in how many squares it runs.
 struct Step {
     shader: wgpu::ComputePipeline,
@@ -55,10 +79,26 @@ pub struct Frame<'a> {
     steps: Vec<Step>,
     spare: Vec<Texture>,
     used: Vec<Texture>,
+    /// Those that were filled by the processor. That happens before any shader runs, so they can be filled once in a picture.
+    filled: Vec<Texture>,
+    /// Whether textures were given back for later steps.
+    reused: bool,
     shown: Option<Texture>,
 }
 
 impl Gpu {
+    /// The one that is in use already, or a new one. Pictures of two scenes can only be mixed when both have the same.
+    pub fn shared() -> Result<Arc<Gpu>> {
+        static SHARED: Mutex<Weak<Gpu>> = Mutex::new(Weak::new());
+        let mut shared = SHARED.lock().unwrap();
+        if let Some(gpu) = shared.upgrade() {
+            return Ok(gpu);
+        }
+        let gpu = Arc::new(Gpu::new()?);
+        *shared = Arc::downgrade(&gpu);
+        Ok(gpu)
+    }
+
     pub fn new() -> Result<Gpu> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let options = wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() };
@@ -67,8 +107,10 @@ impl Gpu {
         let (device, queue) = pollster::block_on(adapter.request_device(&wanted)).context(NONE)?;
         let show = compile(&device, "show", include_str!("show.wgsl"));
         let show_light = compile(&device, "show_light", include_str!("show_light.wgsl"));
+        let video = compile(&device, "video", include_str!("video.wgsl"));
+        let sums = compile(&device, "sums", include_str!("sums.wgsl"));
         let stamp = compile(&device, "stamp", include_str!("stamp.wgsl"));
-        Ok(Gpu { device, queue, show, show_light, stamp, spare: Mutex::default(), sent: AtomicU32::new(0) })
+        Ok(Gpu { device, queue, show, show_light, video, sums, stamp, spare: Mutex::default(), sent: AtomicU32::new(0) })
     }
 
     pub fn shader(&self, name: &str, wgsl: &str) -> Shader {
@@ -125,26 +167,39 @@ impl Gpu {
     pub fn work(&self, body: impl FnOnce(&mut Frame)) -> Result<()> {
         let mut frame = self.start(vec![]);
         body(&mut frame);
-        self.finish(&mut frame, &self.stamp, None, &self.results(0), 0).map(drop)
+        self.finish(&mut frame, &self.stamp, None, [1; 2], &self.results(0), 0).map(drop)
     }
 
     /// Makes one picture: `body` runs the shaders and says what to show. Many threads can do this at once.
-    /// A `bright` one has light brighter than white, in 16-bit floats. What the graphics chip refuses is an error, as in `careful`.
-    pub fn frame(&self, size: Size, bright: bool, body: impl FnOnce(&mut Frame)) -> Result<Vec<u8>> {
-        self.careful(|| self.make(size, bright, body)).flatten()
+    /// What the graphics chip refuses is an error, as in `careful`.
+    pub fn frame(&self, size: Size, out: Out, body: impl FnOnce(&mut Frame)) -> Result<Vec<u8>> {
+        self.careful(|| self.make(size, out, body)).flatten()
     }
 
-    fn make(&self, size: Size, bright: bool, body: impl FnOnce(&mut Frame)) -> Result<Vec<u8>> {
+    fn make(&self, size: Size, out: Out, body: impl FnOnce(&mut Frame)) -> Result<Vec<u8>> {
         let desk = self.spare.lock().unwrap().pop().unwrap_or_default();
-        let length = size.width as u64 * size.height as u64 * if bright { 8 } else { 4 };
+        let length = out.length(size);
         let result = desk.result.filter(|r| r[0].size() == length + TAIL).unwrap_or_else(|| self.results(length));
         let mut frame = self.start(desk.textures);
         body(&mut frame);
         let shown = frame.shown.take().expect("every picture shows something");
         assert_eq!((shown.width(), shown.height()), (size.width as u32, size.height as u32));
-        let last = if bright { &self.show_light } else { &self.show };
-        let pixels = self.finish(&mut frame, last, Some(&shown), &result, length)?;
+        let (wide, high) = (shown.width(), shown.height());
+        let (last, squares) = match out {
+            Out::Bytes => (&self.show, [wide, high]),
+            Out::Light => (&self.show_light, [wide, high]),
+            Out::Video { across } => {
+                let bind = [(0, BindingResource::TextureView(&shown.view)), (1, result[0].as_entire_binding())];
+                frame.dispatch(&self.video, bind, wide / 2, high);
+                (&self.sums, [across, high])
+            }
+        };
+        let pixels = self.finish(&mut frame, last, Some(&shown), squares, &result, length)?;
         // Textures that this picture had no use for, such as those of another size, are let go.
+        frame.used.append(&mut frame.filled);
+        if frame.reused {
+            frame.used.append(&mut frame.spare);
+        }
         self.spare.lock().unwrap().push(Desk { textures: frame.used, result: Some(result) });
         Ok(pixels)
     }
@@ -166,7 +221,7 @@ impl Gpu {
         buffer
     }
 
-    /// Does all the steps of a frame and `last`, which writes `length` bytes, and gives those bytes.
+    /// Does all the steps of a frame and `last`, which covers `squares` and after which `length` bytes are written, and gives those.
     ///
     /// wgpu does not say when the graphics chip gives up on work, for example for want of memory. Then an older picture would be
     /// read. So `last` also leaves a number behind the bytes that was never there before. All steps are one pass, because the chip
@@ -177,14 +232,14 @@ impl Gpu {
         frame: &mut Frame,
         last: &Shader,
         shown: Option<&Texture>,
+        [width, height]: [u32; 2],
         result: &[wgpu::Buffer; 2],
         length: u64,
     ) -> Result<Vec<u8>> {
         let stamp = self.sent.fetch_add(1, Relaxed).wrapping_add(1);
-        let numbers = self.numbers(bytemuck::bytes_of(&[stamp; 4]));
+        let numbers = self.numbers(bytemuck::bytes_of(&[stamp, width, stamp, stamp]));
         let bind = shown.iter().map(|shown| (0, BindingResource::TextureView(&shown.view)));
         let bind = bind.chain([(1, result[0].as_entire_binding()), (2, numbers.as_entire_binding())]);
-        let (width, height) = shown.map_or((1, 1), |shown| (shown.width(), shown.height()));
         frame.dispatch(last, bind, width, height);
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
@@ -210,7 +265,7 @@ impl Gpu {
     }
 
     fn start(&self, spare: Vec<Texture>) -> Frame<'_> {
-        Frame { gpu: self, steps: vec![], spare, used: vec![], shown: None }
+        Frame { gpu: self, steps: vec![], spare, used: vec![], filled: vec![], reused: false, shown: None }
     }
 }
 
@@ -251,31 +306,33 @@ impl Texture {
 impl Frame<'_> {
     /// A texture to work with, for this picture only. It may still hold an older picture.
     pub fn texture(&mut self, width: u32, height: u32) -> Texture {
-        self.borrow(width, height, TextureFormat::Rgba16Float)
+        let texture = self.borrow(width, height, TextureFormat::Rgba16Float);
+        self.used.push(texture.clone());
+        texture
     }
 
     /// Brings in a picture with rows of blue, green, red and an unused byte.
     pub fn upload(&mut self, width: u32, height: u32, pixels: &[u8]) -> Texture {
         let texture = self.borrow(width, height, TextureFormat::Bgra8Unorm);
+        self.filled.push(texture.clone());
         self.gpu.fill(&texture, pixels);
         texture
     }
 
     /// Brings in a picture with 16-bit floats for red, green, blue and an unused one.
     pub fn upload_light(&mut self, width: u32, height: u32, light: &[u16]) -> Texture {
-        let texture = self.texture(width, height);
+        let texture = self.borrow(width, height, TextureFormat::Rgba16Float);
+        self.filled.push(texture.clone());
         self.gpu.fill(&texture, bytemuck::cast_slice(light));
         texture
     }
 
     fn borrow(&mut self, width: u32, height: u32, format: TextureFormat) -> Texture {
         let fits = |t: &Texture| (t.width(), t.height(), t.texture.format()) == (width, height, format);
-        let texture = match self.spare.iter().position(fits) {
+        match self.spare.iter().position(fits) {
             Some(i) => self.spare.swap_remove(i),
             None => self.gpu.keep(width, height, 0, format),
-        };
-        self.used.push(texture.clone());
-        texture
+        }
     }
 
     /// Runs a shader over the whole of `output`. A shader without numbers gets `()`, and has no binding 0.
@@ -292,6 +349,14 @@ impl Frame<'_> {
         let layout = shader.0.get_bind_group_layout(0);
         let group = self.gpu.device.create_bind_group(&BindGroupDescriptor { label: None, layout: &layout, entries: &entries });
         self.steps.push(Step { shader: shader.0.clone(), bind: group, squares: [width.div_ceil(8), height.div_ceil(8)] });
+    }
+
+    /// Lets later steps work with the textures of the steps so far, except for `kept`. This saves a lot of memory.
+    pub fn reuse(&mut self, kept: &[Texture]) {
+        let (keep, free) = self.used.drain(..).partition(|t| kept.iter().any(|kept| kept.texture == t.texture));
+        self.used = keep;
+        self.reused = true;
+        self.spare.extend::<Vec<Texture>>(free);
     }
 
     /// Makes this the finished picture. It must have the size of the picture.

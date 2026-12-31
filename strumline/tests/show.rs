@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::Command;
 use strumline::draw::Scene;
 use strumline::fern::Fern;
-use strumline::film::Film;
+use strumline::film::{Film, Shot};
 use strumline::parts::Parts;
 use strumline::ring::Ring;
 use strumline::show::{DARKER, InScenes, OnBlack};
@@ -295,6 +295,16 @@ fn a_change_of_scene_fades_from_one_place_to_the_other() {
     assert!(near(bytes(&both.picture(middle, SMALL).unwrap()), wanted));
     let wanted = mean([0, 1].map(|song| bright(&light(song, middle))));
     assert!(near(bright(&both.light(middle, SMALL).unwrap()), wanted));
+
+    // What the graphics chip makes for a video is what the processor makes of the light: within a step of a 10-bit video.
+    for t in [1.0, 2.5, middle, last, 6.0] {
+        let (ours, slow) = (both.shot(t, SMALL).unwrap(), Shot::of(&both.light(t, SMALL).unwrap(), SMALL));
+        let steps = |shot: &Shot| shot.pixels.chunks_exact(2).map(|v| u16::from_le_bytes([v[0], v[1]])).collect::<Vec<_>>();
+        assert_eq!(ours.pixels.len(), slow.pixels.len());
+        assert!(steps(&ours).iter().zip(steps(&slow)).all(|(a, b)| a.abs_diff(b) <= 64), "at {t} s");
+        assert_eq!(ours.squares.len(), slow.squares.len());
+        assert!(ours.squares.iter().zip(&slow.squares).all(|(a, b)| (a - b).abs() < 1e-3), "at {t} s");
+    }
 }
 
 fn bright(light: &[u16]) -> Vec<f32> {

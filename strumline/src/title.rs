@@ -2,7 +2,7 @@
 //! Only `set` knows the font and how letters become shapes. Everything else sees finished `Lines`.
 use crate::bright::{VALUES, half, unlifted};
 use crate::draw::{Page, SHORT, ease};
-use crate::film::Film;
+use crate::film::{Film, Shot};
 use crate::video::Size;
 use anyhow::{Result, ensure};
 use harfrust::{ShapeOptions, ShaperData, ShaperInstance, UnicodeBuffer};
@@ -192,9 +192,13 @@ pub struct Titled<'a> {
 }
 
 impl Titled<'_> {
+    fn seen(&self, t: f64) -> impl Iterator<Item = &Title> {
+        self.titles.iter().filter(move |title| t > title.from && t < title.until)
+    }
+
     /// Calls `blend` with every pixel that a title covers, its colour, and how much of it is covered.
     fn each(&self, t: f64, size: Size, mut blend: impl FnMut(usize, Color4f, f32)) {
-        for title in self.titles.iter().filter(|title| t > title.from && t < title.until) {
+        for title in self.seen(t) {
             let strength = title.strength(t) as f32;
             let (place, mask) = mask(&title.lines, size);
             for (y, row) in (place.top..place.bottom).zip(mask.chunks_exact(place.width() as usize)) {
@@ -265,6 +269,13 @@ impl Film for Titled<'_> {
             }
         });
         Ok(light)
+    }
+
+    fn shot(&self, t: f64, size: Size) -> Result<Shot> {
+        if self.seen(t).next().is_none() {
+            return self.film.shot(t, size);
+        }
+        Ok(Shot::of(&self.light(t, size)?, size))
     }
 
     fn is_bright(&self) -> bool {

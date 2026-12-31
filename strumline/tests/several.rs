@@ -462,14 +462,23 @@ fn each_song_can_have_its_own_scene() {
     assert_eq!(drawn(&dir, parts, &changes), (5, 7));
 
     // Any piece that is missing is drawn again as it was, whatever the pieces before it left in memory.
-    let whole = std::fs::read(video("mix")).unwrap();
+    // The video chip never writes quite the same file twice, so the pictures are compared.
+    let small = || {
+        let mut ffmpeg = Command::new("ffmpeg");
+        ffmpeg.args(["-v", "error", "-i"]).arg(video("mix"));
+        run(ffmpeg.args(["-map", "0:v", "-vf", "scale=60:60", "-f", "rawvideo", "-pix_fmt", "gray", "-"]))
+    };
+    let whole = small();
     let all: Vec<String> = pieces(&dir.join(parts)).into_iter().collect();
     for missing in [&all[..1], &all[2..5]] {
         for piece in missing {
             std::fs::remove_file(dir.join(parts).join(piece)).unwrap();
         }
         assert_eq!(drawn(&dir, parts, &changes), (missing.len(), 7));
-        assert!(std::fs::read(video("mix")).unwrap() == whole, "{missing:?}");
+        let again = small();
+        assert_eq!(again.len(), whole.len());
+        let most = again.iter().zip(&whole).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        assert!(most <= 4, "{missing:?}: {most}");
     }
 }
 

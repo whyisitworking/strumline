@@ -14,14 +14,16 @@ pub mod survey;
 
 use crate::bright::light;
 use crate::draw::Scene;
-use crate::film::Film;
+use crate::film::{Film, Shot};
+use crate::flicker::{across, brightness};
 use crate::video::{Size, Undrawn, picture};
 use anyhow::{Context, Result};
 use bytemuck::{Pod, Zeroable};
-use gpu::{Frame, Gpu, Shader, Texture};
+use gpu::{Frame, Gpu, Out, Shader, Texture};
 use layout::{Home, Page, Window, Wish, page, window};
 use plates::{Files, Mix, Plates};
 use std::f64::consts::TAU;
+use std::sync::Arc;
 use survey::{Colours, Survey, gain};
 
 /// How far the picture is pushed in, slowly.
@@ -69,7 +71,7 @@ impl Place {
 
 /// A figure in a scene that it lights.
 pub struct Stage {
-    gpu: Gpu,
+    gpu: Arc<Gpu>,
     tools: Tools,
     backdrop: Box<dyn Backdrop>,
     /// Only scenes that were built in Blender have them.
@@ -196,6 +198,7 @@ struct Tools {
     place: Shader,
     lights: Shader,
     shrink: Shader,
+    mix: Shader,
     blur: Shader,
     finish: Shader,
     unpack: Shader,
@@ -223,6 +226,7 @@ impl Tools {
             place: scene_shader(gpu, "place", include_str!("place.wgsl")),
             lights: gpu.shader("lights", include_str!("lights.wgsl")),
             shrink: gpu.shader("shrink", include_str!("shrink.wgsl")),
+            mix: gpu.shader("mix", include_str!("mix.wgsl")),
             blur: gpu.shader("blur", include_str!("blur.wgsl")),
             finish: scene_shader(gpu, "finish", include_str!("finish.wgsl")),
             unpack: gpu.shader("unpack", include_str!("unpack.wgsl")),
@@ -237,7 +241,9 @@ impl Tools {
         let cells = |units: f32| ((units / cell + 1e-3) as u32).max(1);
         let (w, h) = (cells(view.wide), cells(view.high));
         let [small, half, done] = [(); 3].map(|_| frame.texture(w, h));
-        frame.run(&self.shrink, &(), &[light], &small);
+        let narrow = frame.texture(w, light.height());
+        frame.run(&self.shrink, &[1u32; 4], &[light], &narrow);
+        frame.run(&self.shrink, &[0u32; 4], &[&narrow], &small);
         let spread = spread / cell;
         let reach = ((spread * 8.0 + 1.0).round() as u32 | 1) / 2;
         frame.run(&self.blur, &[1.0, 0.0, spread, reach as f32], &[&small], &half);
@@ -253,7 +259,7 @@ impl Stage {
         let actor = stage.actor(figure, end, 0.0, &wish);
         stage.figures.push(actor);
         // One picture to try, because a picture needs more than the scene does.
-        stage.draw(&stage.own(0.0), 0.0, size, false).with_context(|| too_large(size))?;
+        stage.draw(&stage.own(0.0), 0.0, size, Out::Bytes).with_context(|| too_large(size))?;
         Ok(stage)
     }
 
@@ -278,7 +284,7 @@ impl Stage {
         let window = window(&home, size);
         let site = Site { window, size, horizon };
         // Asked first, so that nobody waits for a survey that is of no use.
-        let gpu = Gpu::new()?;
+        let gpu = Gpu::shared()?;
         let made = gpu.careful(|| {
             let tools = Tools::new(&gpu);
             let plates = files.map(|files| Plates::new(&gpu, &tools, &files, &window, size)).transpose()?;
@@ -286,7 +292,7 @@ impl Stage {
         });
         let (tools, plates, backdrop) = made.with_context(|| too_large(size))??;
         let stage = Stage { gpu, tools, backdrop, plates, rules, home, plane, end, size, grain: GRAIN, figures: vec![] };
-        stage.draw(&[], 0.0, size, false).with_context(|| too_large(size))?;
+        stage.draw(&[], 0.0, size, Out::Bytes).with_context(|| too_large(size))?;
         Ok(stage)
     }
 
@@ -306,12 +312,12 @@ impl Stage {
 
     /// The picture of the scene at the moment `t` of the video, lit by these figures.
     pub fn with(&self, roles: &[Role], t: f64, size: Size) -> Result<Vec<u8>> {
-        self.draw(roles, t, size, false).context(Undrawn)
+        self.draw(roles, t, size, Out::Bytes).context(Undrawn)
     }
 
     /// The same with light brighter than white, as `bright` describes.
     pub fn light_with(&self, roles: &[Role], t: f64, size: Size) -> Result<Vec<u16>> {
-        Ok(bytemuck::pod_collect_to_vec(&self.draw(roles, t, size, true).context(Undrawn)?))
+        Ok(bytemuck::pod_collect_to_vec(&self.draw(roles, t, size, Out::Light).context(Undrawn)?))
     }
 
     /// The figures that the stage was made with, at a moment.
@@ -379,13 +385,73 @@ impl Film for Stage {
         self.light_with(&self.own(t), t, size)
     }
 
+    fn shot(&self, t: f64, size: Size) -> Result<Shot> {
+        shot(&[Part { stage: self, roles: self.own(t), share: 1.0 }], t, size)
+    }
+
     fn has_grain(&self) -> bool {
         true
     }
 }
 
+/// A picture of these scenes for an HDR video. The graphics chip does all of it.
+pub fn shot(parts: &[Part], t: f64, size: Size) -> Result<Shot> {
+    let mut pixels = together(parts, t, size, Out::Video { across: across(size) as u32 }).context(Undrawn)?;
+    let sums = pixels.split_off(size.width as usize * size.height as usize * 6);
+    let rows: Vec<[u32; 3]> = bytemuck::pod_collect_to_vec(&sums);
+    Ok(Shot { pixels, squares: brightness(&rows, size) })
+}
+
+/// One scene of a picture, with the figures in it, and how much of its light is seen.
+pub struct Part<'a> {
+    pub stage: &'a Stage,
+    pub roles: Vec<Role<'a>>,
+    pub share: f64,
+}
+
+/// A picture of all these scenes, one laid over the other. A scene alone is seen whole.
+pub fn together(parts: &[Part], t: f64, size: Size, out: Out) -> Result<Vec<u8>> {
+    let (first, more) = parts.split_first().expect("a scene is seen at every moment");
+    debug_assert!(more.iter().all(|part| Arc::ptr_eq(&part.stage.gpu, &first.stage.gpu)));
+    // The figures are drawn before the graphics chip is asked for anything.
+    let bright = out != Out::Bytes;
+    let ready: Vec<Ready> = parts.iter().map(|part| part.stage.ready(&part.roles, t, size, bright)).collect();
+    let tools = &first.stage.tools;
+    first.stage.gpu.frame(size, out, |frame| {
+        let mut sum = first.stage.paint(frame, &ready[0], t, size);
+        let mut under = first.share as f32;
+        for (part, ready) in more.iter().zip(&ready[1..]) {
+            frame.reuse(&[sum.clone()]);
+            let over = part.stage.paint(frame, ready, t, size);
+            let mixed = frame.texture(size.width as u32, size.height as u32);
+            // An ordinary picture has nothing brighter than white.
+            let most = if bright { f32::MAX } else { 1.0 };
+            frame.run(&tools.mix, &[under, part.share as f32, most, 0.0], &[&sum, &over], &mixed);
+            (sum, under) = (mixed, 1.0);
+        }
+        frame.show(&sum);
+    })
+}
+
+/// Everything about one scene of a picture that the processor finds out.
+struct Ready<'a> {
+    view: View,
+    window: Window,
+    page: Page,
+    drawn: Size,
+    figures: Vec<(&'a Role<'a>, Drawn, Colours)>,
+}
+
 impl Stage {
-    fn draw(&self, roles: &[Role], t: f64, size: Size, bright: bool) -> Result<Vec<u8>> {
+    fn draw(&self, roles: &[Role], t: f64, size: Size, out: Out) -> Result<Vec<u8>> {
+        let ready = self.ready(roles, t, size, out != Out::Bytes);
+        self.gpu.frame(size, out, |frame| {
+            let done = self.paint(frame, &ready, t, size);
+            frame.show(&done);
+        })
+    }
+
+    fn ready<'a>(&self, roles: &'a [Role<'a>], t: f64, size: Size, bright: bool) -> Ready<'a> {
         let (w, h) = (size.width as u32, size.height as u32);
         // The light pictures were cut for one shape of frame.
         debug_assert!((self.size.width * size.height - self.size.height * size.width).abs() <= self.size.width.max(self.size.height) * 2);
@@ -401,7 +467,6 @@ impl Stage {
             mist: drift(MIST, t),
             mood: [between(roles, |wish| wish.light) as f32, between(roles, |wish| wish.haze) as f32, 0.0, 0.0],
         };
-        // The figures are drawn before the graphics chip is asked for anything.
         let drawn = page.width.ceil().clamp(DRAWN, DRAWN_MOST) as i32;
         let drawn = Size { width: drawn, height: (drawn as f64 * 16.0 / 9.0).ceil() as i32, fps: size.fps };
         let figures: Vec<(&Role, Drawn, Colours)> = roles
@@ -415,58 +480,62 @@ impl Stage {
                 (role, pixels, role.actor.survey.colours(role.inside))
             })
             .collect();
+        Ready { view, window, page, drawn, figures }
+    }
 
-        self.gpu.frame(size, bright, |frame| {
-            let maps = self.plates.as_ref().map_or(&self.tools.clear, |plates| &plates.maps);
-            let in_units = page.in_units(&window);
-            // The scene takes its own size from the figure, so without one it needs an empty picture.
-            let mut figure =
-                if figures.is_empty() { frame.upload(w, h, &vec![0; w as usize * h as usize * 4]) } else { self.tools.dark.clone() };
-            let mut mix = Mix { faint: [self.rules.faint[0], self.rules.faint[1], self.rules.faint[2], 0.0], colours: Zeroable::zeroed() };
-            for (role, pixels, colours) in &figures {
-                let actor = role.actor;
-                mix.add(colours, actor.gain * role.strength as f32 * view.mood[0]);
-                let (wide, high) = (drawn.width as u32, drawn.height as u32);
-                let raw = match pixels {
-                    Drawn::Bytes(pixels) => frame.upload(wide, high, pixels),
-                    Drawn::Light(light) => frame.upload_light(wide, high, light),
-                };
-                let placed = frame.texture(w, h);
-                let numbers = Placing {
-                    view,
-                    page: [in_units.x, in_units.y, in_units.width, drawn.width as f64 / page.width].map(|v| v as f32),
-                    // Where the frame cuts the page, the soft edge moves to the frame.
-                    bounds: [
-                        (-page.x / page.width).max(0.0),
-                        ((w as f64 - page.x) / page.width).min(1.0),
-                        (-page.y / page.height()).max(0.0),
-                        ((h as f64 - page.y) / page.height()).min(1.0),
-                    ]
-                    .map(|v| v as f32),
-                    soft: [actor.soft[0], actor.soft[0], actor.soft[1], actor.soft[1]],
-                    strength: [role.strength as f32; 4],
-                };
-                frame.run(&self.tools.place, &numbers, &[&raw, maps, &figure], &placed);
-                figure = placed;
-            }
-            let lit = self.plates.as_ref().map_or(self.tools.dark.clone(), |plates| {
-                let lit = frame.texture(maps.width(), maps.height());
-                frame.run(&self.tools.lights, &mix, &[&plates.lights, &plates.faint], &lit);
-                lit
-            });
-            let ground = Ground { figure, lit, maps: maps.clone() };
-            let scene = self.backdrop.draw(frame, &self.tools, &view, &ground, t);
-
-            let done = frame.texture(w, h);
-            let numbers = Finish {
-                view,
-                // The middle of the approved picture was 960 and 540, counted from the middle of its first pixel.
-                middle: [view.left + view.wide / 2.0, view.top + view.high / 2.0],
-                spread: self.grain,
-                moment: ((t * 30.0 + 1e-6) as u64 % GRAINS) as f32,
+    /// Runs the shaders that paint the scene, and gives the picture.
+    fn paint(&self, frame: &mut Frame, ready: &Ready, t: f64, size: Size) -> Texture {
+        let (w, h) = (size.width as u32, size.height as u32);
+        let Ready { view, window, page, drawn, figures } = ready;
+        let maps = self.plates.as_ref().map_or(&self.tools.clear, |plates| &plates.maps);
+        let in_units = page.in_units(window);
+        // The scene takes its own size from the figure, so without one it needs an empty picture.
+        let mut figure =
+            if figures.is_empty() { frame.upload(w, h, &vec![0; w as usize * h as usize * 4]) } else { self.tools.dark.clone() };
+        let mut mix = Mix { faint: [self.rules.faint[0], self.rules.faint[1], self.rules.faint[2], 0.0], colours: Zeroable::zeroed() };
+        for (role, pixels, colours) in figures {
+            let actor = role.actor;
+            mix.add(colours, actor.gain * role.strength as f32 * view.mood[0]);
+            let (wide, high) = (drawn.width as u32, drawn.height as u32);
+            let raw = match pixels {
+                Drawn::Bytes(pixels) => frame.upload(wide, high, pixels),
+                Drawn::Light(light) => frame.upload_light(wide, high, light),
             };
-            frame.run(&self.tools.finish, &numbers, &[&scene], &done);
-            frame.show(&done);
-        })
+            let placed = frame.texture(w, h);
+            let numbers = Placing {
+                view: *view,
+                page: [in_units.x, in_units.y, in_units.width, drawn.width as f64 / page.width].map(|v| v as f32),
+                // Where the frame cuts the page, the soft edge moves to the frame.
+                bounds: [
+                    (-page.x / page.width).max(0.0),
+                    ((w as f64 - page.x) / page.width).min(1.0),
+                    (-page.y / page.height()).max(0.0),
+                    ((h as f64 - page.y) / page.height()).min(1.0),
+                ]
+                .map(|v| v as f32),
+                soft: [actor.soft[0], actor.soft[0], actor.soft[1], actor.soft[1]],
+                strength: [role.strength as f32; 4],
+            };
+            frame.run(&self.tools.place, &numbers, &[&raw, maps, &figure], &placed);
+            figure = placed;
+        }
+        let lit = self.plates.as_ref().map_or(self.tools.dark.clone(), |plates| {
+            let lit = frame.texture(maps.width(), maps.height());
+            frame.run(&self.tools.lights, &mix, &[&plates.lights, &plates.faint], &lit);
+            lit
+        });
+        let ground = Ground { figure, lit, maps: maps.clone() };
+        let scene = self.backdrop.draw(frame, &self.tools, view, &ground, t);
+
+        let done = frame.texture(w, h);
+        let numbers = Finish {
+            view: *view,
+            // The middle of the approved picture was 960 and 540, counted from the middle of its first pixel.
+            middle: [view.left + view.wide / 2.0, view.top + view.high / 2.0],
+            spread: self.grain,
+            moment: ((t * 30.0 + 1e-6) as u64 % GRAINS) as f32,
+        };
+        frame.run(&self.tools.finish, &numbers, &[&scene], &done);
+        done
     }
 }

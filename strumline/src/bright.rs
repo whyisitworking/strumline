@@ -1,7 +1,7 @@
 //! HDR: pictures with light brighter than white. Values are as on the screen, where 1 is the white of an ordinary video
 //! and more is brighter. They are 16-bit floats, in rows of red, green, blue and an unused one.
 use crate::draw::{SHORT, Scene, faintly};
-use crate::film::Film;
+use crate::film::{Film, Shot};
 use crate::video::Size;
 use anyhow::Result;
 use skia_safe::{AlphaType, ColorType, ImageInfo, surfaces};
@@ -31,6 +31,10 @@ impl Film for Bright<'_> {
 
     fn light(&self, t: f64, size: Size) -> Result<Vec<u16>> {
         self.0.light(t, size)
+    }
+
+    fn shot(&self, t: f64, size: Size) -> Result<Shot> {
+        self.0.shot(t, size)
     }
 
     fn has_grain(&self) -> bool {
