@@ -137,30 +137,105 @@ pub fn draw_pictures(
     unless_stopped(write(film, frames, size, out, None, progress), out)
 }
 
+/// How bright an HDR video gets, for ffmpeg and for x265.
+const SCREEN: &str = "G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,50)";
+const BRIGHTEST: &str = "1000,400";
+
 /// H.264, which plays everywhere.
-fn for_all(command: &mut Command, size: Size, grain: bool) {
-    command
-        .args(["-vf", "scale=in_range=pc:out_range=tv:out_color_matrix=bt709,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709"])
-        .args(["-c:v", "libx264", "-preset", "medium"])
-        // Without grain, extra bits for the dark parts keep the soft glows free of bands.
-        .args(if grain { ["-crf", "17", "-aq-mode", "1"] } else { ["-crf", "15", "-aq-mode", "3"] })
-        .args(["-g", &(size.fps / 2).to_string(), "-flags", "+cgop"])
-        .args(["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]);
+fn for_all(command: &mut Command, size: Size, grain: bool, chip: bool) {
+    command.args(["-vf", "scale=in_range=pc:out_range=tv:out_color_matrix=bt709,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709"]);
+    if chip {
+        command.args(["-c:v", "h264_videotoolbox", "-profile:v", "high", "-q:v", "80"]);
+    } else {
+        command
+            .args(["-c:v", "libx264", "-preset", "medium", "-flags", "+cgop"])
+            // Without grain, extra bits for the dark parts keep the soft glows free of bands.
+            .args(if grain { ["-crf", "17", "-aq-mode", "1"] } else { ["-crf", "15", "-aq-mode", "3"] });
+    }
+    command.args(["-g", &(size.fps / 2).to_string()]).args([
+        "-colorspace",
+        "bt709",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
+        "-color_range",
+        "tv",
+    ]);
 }
 
 /// HDR10: H.265 with 10 bits, and word of how bright it gets.
-fn for_hdr(command: &mut Command, size: Size, grain: bool) {
-    let about = format!(
-        "log-level=error:keyint={}:open-gop=0:aq-mode={}:repeat-headers=1:hdr10=1:max-cll=1000,400\
-         :master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,50)",
-        size.fps / 2,
-        if grain { 1 } else { 3 }
-    );
+fn for_hdr(command: &mut Command, size: Size, grain: bool, chip: bool) {
+    let pixels = if chip { "p010le" } else { "yuv420p10le" };
+    command.args(["-vf", &format!("scale=in_range=pc:out_range=tv:out_color_matrix=bt2020,format={pixels},setparams=range=tv:colorspace=bt2020nc:color_primaries=bt2020:color_trc=smpte2084")]);
+    if chip {
+        // A small picture shows bands sooner than a large one. On black, the best costs little.
+        let quality = match (grain, size.width as i64 * size.height as i64 >= LARGE) {
+            (true, true) => "66",
+            (true, false) => "72",
+            (false, _) => "74",
+        };
+        command.args(["-c:v", "hevc_videotoolbox", "-profile:v", "main10", "-q:v", quality, "-g", &(size.fps / 2).to_string()]);
+    } else {
+        let about = format!(
+            "log-level=error:keyint={}:open-gop=0:aq-mode={}:repeat-headers=1:hdr10=1:max-cll={BRIGHTEST}:master-display={SCREEN}",
+            size.fps / 2,
+            if grain { 1 } else { 3 }
+        );
+        command.args(["-c:v", "libx265", "-preset", "fast", "-crf", if grain { "18" } else { "16" }, "-x265-params", &about]);
+    }
+    command.args(["-tag:v", "hvc1"]).args([
+        "-colorspace",
+        "bt2020nc",
+        "-color_primaries",
+        "bt2020",
+        "-color_trc",
+        "smpte2084",
+        "-color_range",
+        "tv",
+    ]);
+}
+
+/// Pixels of a picture that counts as large: 3840 x 2160.
+const LARGE: i64 = 3840 * 2160;
+
+/// An ffmpeg that takes raw pictures. `chip`: encoded by the video chip of the Mac, several times as fast as by the processor.
+fn encoder(size: Size, bright: bool, grain: bool, chip: bool, samples: Option<&Path>) -> Command {
+    let mut command = Command::new("ffmpeg");
+    command.args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", if bright { "rgb48le" } else { "bgr0" }]).args([
+        "-s",
+        &format!("{}x{}", size.width, size.height),
+        "-r",
+        &size.fps.to_string(),
+    ]);
+    if bright && chip {
+        command.args(["-mastering_display", SCREEN, "-content_light", BRIGHTEST]);
+    }
+    command.args(["-i", "-"]);
+    if let Some(samples) = samples {
+        command.args(["-f", "f32le", "-ar", &SOUND_RATE.to_string(), "-ac", "2", "-i"]).arg(file_url(samples));
+        command.args(["-map", "0:v", "-map", "1:a"]);
+    }
+    if bright {
+        for_hdr(&mut command, size, grain, chip);
+    } else {
+        for_all(&mut command, size, grain, chip);
+    }
     command
-        .args(["-vf", "scale=in_range=pc:out_range=tv:out_color_matrix=bt2020,format=yuv420p10le,setparams=range=tv:colorspace=bt2020nc:color_primaries=bt2020:color_trc=smpte2084"])
-        .args(["-c:v", "libx265", "-preset", "fast", "-tag:v", "hvc1", "-crf", if grain { "18" } else { "16" }])
-        .args(["-x265-params", &about])
-        .args(["-colorspace", "bt2020nc", "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-color_range", "tv"]);
+}
+
+/// Whether the video chip should and can make this video, tried with one picture: an older ffmpeg, or one built without it, can't.
+/// On black without HDR it leaves more bands in the soft glows than the processor does.
+fn chip_can(size: Size, bright: bool, grain: bool) -> bool {
+    if !bright && !grain {
+        return false;
+    }
+    let one = vec![0; size.width as usize * size.height as usize * if bright { 6 } else { 4 }];
+    let mut command = encoder(size, bright, grain, true, None);
+    command.args(["-f", "mp4", "-movflags", "frag_keyframe+empty_moov", "-"]);
+    let Ok(mut child) = command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else { return false };
+    let sent = child.stdin.take().expect("stdin was piped").write_all(&one);
+    child.wait().is_ok_and(|done| done.success()) && sent.is_ok()
 }
 
 fn write(
@@ -172,24 +247,8 @@ fn write(
     progress: impl Fn(usize, usize),
 ) -> Result<Flicker> {
     let bright = film.is_bright();
-    let mut command = Command::new("ffmpeg");
-    command.args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", if bright { "rgb48le" } else { "bgr0" }]).args([
-        "-s",
-        &format!("{}x{}", size.width, size.height),
-        "-r",
-        &size.fps.to_string(),
-        "-i",
-        "-",
-    ]);
-    if let Some(samples) = samples {
-        command.args(["-f", "f32le", "-ar", &SOUND_RATE.to_string(), "-ac", "2", "-i"]).arg(file_url(samples));
-        command.args(["-map", "0:v", "-map", "1:a"]);
-    }
-    if bright {
-        for_hdr(&mut command, size, film.has_grain());
-    } else {
-        for_all(&mut command, size, film.has_grain());
-    }
+    let grain = film.has_grain();
+    let mut command = encoder(size, bright, grain, chip_can(size, bright, grain), samples);
     let mut child = start(
         command
             .args(["-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", "-f", "mp4"])

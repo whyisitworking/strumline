@@ -39,8 +39,9 @@ fn between(timeline: &Timeline, song: usize) -> (f64, f64) {
     (slot.before as f64 / fps, (slot.frames - slot.after) as f64 / fps)
 }
 
-/// Bytes for a second of a 1920 x 1080 scene at 60 pictures a second. Half as many on black.
-const BYTES: f64 = 4e6;
+/// Bytes for a second of a 1920 x 1080 scene at 60 pictures a second, and on black.
+const BYTES: f64 = 7e6;
+const BYTES_BLACK: f64 = 2e6;
 
 /// The playlist file that goes with a run.
 pub struct Kept {
@@ -562,8 +563,7 @@ fn render(asked: Asked, plan: Plan, mut kept: Kept) -> Result<()> {
 
     // Room for the pieces that are missing, and for the video.
     let black = asked.songs[0].place.is_none();
-    let rate = BYTES * (size.width * size.height) as f64 / (1920.0 * 1080.0) * size.fps as f64 / 60.0;
-    let rate = if black { rate / 2.0 } else { rate };
+    let rate = if black { BYTES_BLACK } else { BYTES } * (size.width * size.height) as f64 / (1920.0 * 1080.0) * size.fps as f64 / 60.0;
     let needed = (new + plan.timeline.frames()) as f64 / size.fps as f64 * rate;
     let free = parts::free(&folder)? as f64;
     ensure!(

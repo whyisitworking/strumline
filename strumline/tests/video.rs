@@ -4,6 +4,7 @@ use skia_safe::{Canvas, Color, Color4f};
 use std::process::Command;
 use strumline::audio::{Part, decode, encode_m4a, fade_cuts, fade_joins};
 use strumline::draw::Scene;
+use strumline::film::Film;
 use strumline::timing::listen;
 use strumline::video::{DRAFT, FULL, SOUND_RATE, Size, save};
 
@@ -302,11 +303,76 @@ fn a_scene_is_saved_like_the_approved_clips() {
     }
     let out = folder("grain").join("video.mp4");
     let size = Size { width: 480, height: 270, fps: 30 };
-    // The encoder writes its settings into the video. The finer ones, for glows on black, spend three times as much on the grain.
+    // x264 writes its settings into the video, and the video chip, which makes the scenes, does not. Glows on black get finer ones.
     let settings = || String::from_utf8_lossy(&std::fs::read(&out).unwrap()).into_owned();
     let stage = Stage::new(Place::StarChart, Box::new(Orange), 1.0, size, Wish::default()).unwrap();
     save(&stage, &beeps(&[], 1.0), 1.0, size, &out, |_, _| {}).unwrap();
-    assert!(settings().contains("crf=17.0") && settings().contains("aq=1:"));
+    assert!(!settings().contains("crf="));
     save(&Orange, &beeps(&[], 1.0), 1.0, DRAFT, &out, |_, _| {}).unwrap();
     assert!(settings().contains("crf=15.0") && settings().contains("aq=3:"));
+}
+
+/// Grey that gets lighter, as a scene with grain, with HDR or without.
+struct Grey {
+    bright: bool,
+}
+
+impl Film for Grey {
+    fn picture(&self, t: f64, size: Size) -> anyhow::Result<Vec<u8>> {
+        Ok([(t * 200.0) as u8; 4].repeat((size.width * size.height) as usize))
+    }
+
+    fn light(&self, t: f64, size: Size) -> anyhow::Result<Vec<u16>> {
+        // Halves from 0.5 up to 1.
+        Ok([0x3800 + (t * 1000.0) as u16; 4].repeat((size.width * size.height) as usize))
+    }
+
+    fn is_bright(&self) -> bool {
+        self.bright
+    }
+
+    fn has_grain(&self) -> bool {
+        true
+    }
+}
+
+/// What ffprobe says about a video and its first picture.
+fn told(file: &std::path::Path) -> String {
+    let out = Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "v", "-show_streams", "-show_frames", "-read_intervals", "%+#1"])
+        .arg(file)
+        .output()
+        .unwrap();
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// Needs a Mac with a video chip, and an ffmpeg that can use it.
+#[test]
+fn scenes_are_encoded_by_the_video_chip() {
+    let folder = folder("chip");
+    for (bright, wanted) in [
+        (false, &["codec_name=h264", "h264_videotoolbox", "pix_fmt=yuv420p", "color_transfer=bt709", "color_range=tv"][..]),
+        (
+            true,
+            &[
+                "codec_name=hevc",
+                "hevc_videotoolbox",
+                "codec_tag_string=hvc1",
+                "pix_fmt=yuv420p10le",
+                "color_transfer=smpte2084",
+                "color_primaries=bt2020",
+                "max_luminance=10000000/10000",
+                "max_content=1000",
+                "max_average=400",
+            ],
+        ),
+    ] {
+        let out = folder.join(format!("{bright}.mp4"));
+        save(&Grey { bright }, &beeps(&[0.5], 1.0), 1.0, DRAFT, &out, |_, _| {}).unwrap();
+        let told = told(&out);
+        for fact in wanted {
+            assert!(told.contains(fact), "{fact} is missing in\n{told}");
+        }
+        assert!(told.contains("nb_frames=30"), "{told}");
+    }
 }

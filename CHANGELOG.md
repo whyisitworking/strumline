@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Videos of scenes, and all HDR videos, are encoded by the video chip of the Mac, which is several times as fast at 3840 x 2160. The files are larger. Where the chip can't be used, such as with an older ffmpeg, the processor does it as before. It also still does ordinary videos on black, because the chip leaves more bands in their soft glows.
+
 ## 0.3.0 - 2026-12-31
 
 - Three settings for the mood, for one song or for each song of a playlist: `light` for how brightly the figure lights its scene, `haze` for how much mist there is, and `glow` for how much the figure brightens on each strum. At 1, or not written, everything looks as before.
